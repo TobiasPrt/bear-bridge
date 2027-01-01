@@ -1,7 +1,7 @@
 class BearBridge < Formula
   desc "Put your Bear notes online for your AI agents, behind a login and with undo"
   homepage "https://github.com/TobiasPrt/bear-cloud-mcp"
-  url "https://github.com/TobiasPrt/bear-cloud-mcp.git", tag: "v0.1.0"
+  url "https://github.com/TobiasPrt/bear-cloud-mcp.git", tag: "v0.1.1"
   license "MIT"
   head "https://github.com/TobiasPrt/bear-cloud-mcp.git", branch: "main"
 
