@@ -11,7 +11,7 @@ import (
 // Check looks whether this Mac is ready for a setup. It changes nothing, except
 // that it starts Bear in the background.
 func (e *Env) Check(ctx context.Context) error {
-	c, err := e.Dir.Read()
+	c, err := e.read()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -25,12 +25,14 @@ func (e *Env) Check(ctx context.Context) error {
 		return nil
 	}, "install Bear 3.0.8 or newer and open it once: "+appStore)
 	if installed {
-		r.check("bear_readable", "Bear is not locked", func() error {
+		r.check("bear_readable", "Bear's notes can be read", func() error {
 			if err := e.KeepBear(ctx, c); err != nil {
 				return err
 			}
 			return e.readBear(ctx, c)
 		}, "open Bear, switch its app lock off and update it")
+		failed, _ := e.checkBearSettings(ctx, true)
+		r.problems += failed
 	}
 	e.checkAwake(ctx)
 	r.check("cloudflared", "cloudflared is installed", func() error {
@@ -39,11 +41,6 @@ func (e *Env) Check(ctx context.Context) error {
 		}
 		return nil
 	}, "run: brew install cloudflared")
-	// Bear tells nobody about these, and its own settings are private to it.
-	for _, u := range []struct{ id, text string }{{"bear_pro", "Bear Pro is active"}, {"icloud", "iCloud sync is on"}} {
-		e.UI.Warn("Please look in Bear's settings: %s", u.text)
-		e.tell(u.id, stateUnknown, u.text, nil)
-	}
 	if r.problems > 0 {
 		return ErrProblems
 	}
@@ -57,14 +54,13 @@ var sleepMinutes = regexp.MustCompile(`(?m)^\s*sleep\s+(\d+)`)
 // That stops nothing: another program may keep it awake.
 func (e *Env) checkAwake(ctx context.Context) {
 	out, err := e.Run(ctx, "/usr/bin/pmset", "-g", "custom")
-	if err != nil {
+	_, power, _ := strings.Cut(string(out), "AC Power:")
+	m := sleepMinutes.FindStringSubmatch(power)
+	if err != nil || m == nil {
+		e.tell("awake", stateUnknown, "This Mac stays awake", object{"reason": reasonMissing, "fix": "look in System Settings, under Energy or Battery"})
 		return
 	}
-	_, power, ok := strings.Cut(string(out), "AC Power:")
-	if !ok {
-		return
-	}
-	if m := sleepMinutes.FindStringSubmatch(power); m != nil && m[1] != "0" {
+	if m[1] != "0" {
 		e.warn("awake", "This Mac goes to sleep after %s minutes, and your agents cannot reach it then. Switch that off in System Settings, under Energy or Battery.", m[1])
 		return
 	}

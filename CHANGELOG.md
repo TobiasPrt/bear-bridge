@@ -6,11 +6,14 @@ All notable changes to bear-bridge. The format follows [Keep a Changelog](https:
 
 ### Added
 
+- **A Mac app.** Download it, sign in with Cloudflare, pick an address, and your notes are online. It checks your Mac and Bear, says what to fix, and shows later whether everything works. It connects assistants, adds and removes bots, and takes everything away again. It needs macOS 15 or newer and no Homebrew. If you used Homebrew before, it can take over your setup.
 - You no longer need a domain. Setup gives you a free address, such as `bear.yourname.workers.dev`, or one on your own domain as before.
 - You sign in with Cloudflare in the browser instead of creating an API token. The access is used once, given back at the end and not stored. An API token still works as the second choice.
 - Setup tests the whole way at the end, from the internet to your Mac.
 - `bear-bridge check` tells you whether your Mac is ready, `bear-bridge token list` shows your bots, and `bear-bridge remove` takes everything away from your Mac and from Cloudflare. The saved versions of notes stay unless you choose otherwise.
 - Programs can run the commands with `--json`.
+- If you allow it, bear-bridge finds out by itself whether Bear's app lock is off, Bear Pro is active and iCloud sync is on. macOS asks for your permission. Without it, bear-bridge says where to look.
+- `bear-bridge jobs` shows which version runs in the background, and `bear-bridge take-over` changes it to this one.
 - Setup and `doctor` warn you when your Mac goes to sleep by itself.
 
 ### Changed

@@ -1,0 +1,16 @@
+[
+  {"name": "Claude (web, desktop, phone)", "guide": "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp", "tested": true},
+  {"name": "Claude Code", "guide": "https://code.claude.com/docs/en/mcp", "tested": true},
+  {"name": "Grok Bot", "guide": "https://docs.grok.com/grok-bot/computer-and-apps", "tested": true},
+  {"name": "Grok (web, phone)", "guide": "https://docs.grok.com/grok/connectors", "tested": false},
+  {"name": "ChatGPT", "guide": "https://help.openai.com/en/articles/12584461", "tested": false},
+  {"name": "ChatGPT dots", "guide": "https://learn.chatgpt.com/docs/dots", "tested": false},
+  {"name": "Codex", "guide": "https://developers.openai.com/codex/mcp", "tested": false},
+  {"name": "Gemini", "guide": "https://support.google.com/gemini/answer/17209137", "tested": false, "first": "https://github.com/TobiasPrt/bear-bridge#which-apps-may-sign-in"},
+  {"name": "Gemini CLI", "guide": "https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md", "tested": false},
+  {"name": "Google Antigravity", "guide": "https://antigravity.google/docs/mcp", "tested": false},
+  {"name": "Perplexity", "guide": "https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors", "tested": false},
+  {"name": "Cursor", "guide": "https://cursor.com/docs/mcp", "tested": false},
+  {"name": "VS Code with Copilot", "guide": "https://code.visualstudio.com/docs/agent-customization/mcp-servers", "tested": false},
+  {"name": "Le Chat (Mistral Vibe)", "guide": "https://docs.mistral.ai/le-chat/knowledge-integrations/connectors/mcp-connectors", "tested": false, "cannot": true}
+]

@@ -55,6 +55,7 @@ func (f *fixture) program(name string, command func() error, reply func(event ob
 		}
 	}
 	answers.Close()
+	f.pages.Wait()
 	if dir := os.Getenv("BEAR_TRANSCRIPTS"); dir != "" {
 		text := strings.ReplaceAll(record.String(), string(f.env.Dir), "/Users/you/Library/Application Support/bear-bridge")
 		if err := os.WriteFile(filepath.Join(dir, name+".jsonl"), []byte(text), 0o600); err != nil {
@@ -77,7 +78,7 @@ func (f *fixture) clicks(answers map[string][]any) func(object) []any {
 		id, _ := event["id"].(string)
 		switch event["event"] {
 		case "open":
-			go func() { _ = f.browse(event["url"].(string)) }()
+			f.pages.Go(func() { _ = f.browse(event["url"].(string)) })
 		case "question":
 			if list := answers[id]; len(list) > 0 {
 				answers[id] = list[1:]
@@ -140,7 +141,7 @@ func TestProgramSetup(t *testing.T) {
 		"session_days": {"no JSON", object{"id": "other", "answer": "x"}, object{"id": "session_days", "answer": 90}},
 	}))
 	f.ended(events, "")
-	if got, want := questions(events), []string{"bear_settings", "sign_in", "address", "email", "address", "email", "email!", "session_days", "session_days!", "session_days!"}; !slices.Equal(got, want) {
+	if got, want := questions(events), []string{"sign_in", "address", "email", "address", "email", "email!", "session_days", "session_days!", "session_days!"}; !slices.Equal(got, want) {
 		t.Errorf("questions: %v\nwant:      %v", got, want)
 	}
 	result := last(events)["result"].(object)
@@ -201,7 +202,7 @@ func TestProgramStops(t *testing.T) {
 		"cancel a question":  {"address", object{"id": "address", "cancel": true}},
 		"the app quits":      {"email", nil},
 		"cancel without id":  {"session_days", object{"cancel": true}},
-		"quits at the start": {"bear_settings", nil},
+		"quits at the start": {"sign_in", nil},
 		"cancel the sign-in": {"sign_in", object{"cancel": true}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -229,10 +230,31 @@ func TestProgramStops(t *testing.T) {
 		return inner(e)
 	})
 	f.ended(events, "")
-	if got := questions(events); got[1] != "sign_in" || got[2] != "sign_in" {
+	if got := questions(events); got[0] != "sign_in" || got[1] != "sign_in" {
 		t.Errorf("questions: %v", got)
 	}
 	f.closed()
+}
+
+// The person adds a domain while the question waits.
+func TestProgramLooksAgain(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	zones := f.api.Zones
+	f.api.Edit(func() { f.api.Zones = nil })
+	var offered []string
+	clicks := f.clicks(map[string][]any{"address": {object{"id": "address", "again": true}}})
+	events := f.program("setup-again", func() error { return f.env.Setup(t.Context()) }, func(e object) []any {
+		if e["event"] == "question" && e["id"] == "address" {
+			offered = append(offered, mustJSON(e["domains"]))
+			f.api.Edit(func() { f.api.Zones = zones })
+		}
+		return clicks(e)
+	})
+	f.ended(events, "")
+	if want := []string{`[]`, `["example.com"]`}; !slices.Equal(offered, want) {
+		t.Errorf("domains: %v, want %v", offered, want)
+	}
 }
 
 func TestProgramOtherCommands(t *testing.T) {
@@ -256,8 +278,17 @@ func TestProgramOtherCommands(t *testing.T) {
 			states[e["id"].(string)] = e["state"]
 		}
 	}
-	if got := mustJSON(states); got != `{"awake":"warning","bear_installed":"done","bear_pro":"unknown","bear_readable":"done","cloudflared":"done","icloud":"unknown"}` {
+	if got := mustJSON(states); got != `{"awake":"warning","bear_installed":"done","bear_lock":"done","bear_pro":"done","bear_readable":"done","cloudflared":"done","icloud":"done"}` {
 		t.Errorf("states: %s", got)
+	}
+	// What macOS does not say is not fine.
+	f.sleeps = "?"
+	events = f.program("check-unknown", func() error { return f.env.Check(t.Context()) }, f.clicks(none))
+	f.ended(events, "")
+	if !slices.ContainsFunc(events, func(e object) bool {
+		return e["id"] == "awake" && e["state"] == stateUnknown && e["reason"] == reasonMissing && e["fix"] != nil
+	}) {
+		t.Errorf("awake is not unknown: %v", events)
 	}
 	f.sleeps = "0"
 	f.env.Look = func(string) (string, error) { return "", errors.New("none") }
@@ -323,6 +354,6 @@ func TestTokenListAndCheckInATerminal(t *testing.T) {
 	if err := f.env.Check(t.Context()); err != nil {
 		t.Error(err)
 	}
-	f.shows("✓ Bear is installed", "✓ This Mac stays awake", "Please look in Bear's settings: Bear Pro is active")
+	f.shows("✓ Bear is installed", "✓ This Mac stays awake", "✓ Bear Pro is active", "✓ iCloud sync is on", "✓ Bear's app lock is off")
 	f.record("check.txt")
 }

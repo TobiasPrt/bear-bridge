@@ -66,7 +66,7 @@ func TestFreeAddressInANewAccount(t *testing.T) {
 	f := newFixture(t)
 	f.api.Edit(func() { f.api.Sub, f.api.Zones, f.api.Slow = "", nil, 3 })
 	//      Bear sign in, no domain, free, name, word, free, other name, word, email, days
-	f.setup("", "", "2", "", "taken", "", "", "My Name", "new-name", "", "", "")
+	f.setup("", "2", "", "taken", "", "", "My Name", "new-name", "", "", "")
 	f.record("setup-new-account.txt")
 	f.shows("there is none in this account yet", "No domain at Cloudflare yet", `The name "taken" is taken. Try another one`, "Use small letters", "Done.", "https://bear.new-name.workers.dev/mcp")
 	f.onlyAt("bear.new-name.workers.dev")
@@ -152,7 +152,7 @@ func TestTakeOver(t *testing.T) {
 	second := newFixture(t)
 	second.env.API, second.env.Dash, second.api = f.env.API, f.env.Dash, f.api
 	f.api.Edit(func() { f.api.Origin = second.mac })
-	second.setup("", "", "", "", "2", "", "notes", "", "") // no: another word
+	second.setup("", "", "", "2", "", "notes", "", "") // no: another word
 	second.shows("belongs to an earlier bear-bridge", "https://notes.example-name.workers.dev/mcp")
 	if len(f.api.Scripts) != 2 {
 		t.Error("the first Mac lost its front door")
@@ -161,7 +161,7 @@ func TestTakeOver(t *testing.T) {
 	third := newFixture(t)
 	third.env.API, third.env.Dash, third.api = f.env.API, f.env.Dash, f.api
 	f.api.Edit(func() { f.api.Origin = third.mac })
-	third.setup("", "", "", "", "", "", "") // yes
+	third.setup("", "", "", "", "", "") // yes
 	third.shows("Done.", "https://"+free+"/mcp")
 	if len(f.api.Scripts) != 2 || len(f.api.Apps) != 2 || len(f.api.Tunnels) != 2 {
 		t.Errorf("made twice: %v", f.api.Scripts)
@@ -175,7 +175,7 @@ func TestSeveralAccountsAndDomains(t *testing.T) {
 		f.api.Accounts = []map[string]any{{"id": "acc0", "name": "Work"}, {"id": cftest.AccountID, "name": "Private"}}
 		f.api.Zones = append(f.api.Zones, map[string]any{"id": "zone2", "name": "example.net", "status": "active", "account": map[string]any{"id": cftest.AccountID}})
 	})
-	f.setup("", "", "2", "2", "1", "", "", "")
+	f.setup("", "2", "2", "1", "", "", "")
 	f.record("setup-several-accounts.txt")
 	f.shows("Which account?", "Which domain?", `Account "Private"`, "Done.")
 	f.onlyAt(host)

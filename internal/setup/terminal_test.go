@@ -44,7 +44,7 @@ func TestTerminalSaysTheSame(t *testing.T) {
 			text = regexp.MustCompile(`localhost:\d+`).ReplaceAllString(text, "localhost:8976")
 			all = append(all, strings.Fields(text)...)
 		}
-		f.setup("", "", "2", "", "not an address", email, "")
+		f.setup("", "2", "", "not an address", email, "")
 		took()
 		f.answer("")
 		if err := f.env.Doctor(t.Context(), true); err != nil {

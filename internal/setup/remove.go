@@ -140,7 +140,7 @@ func (e *Env) removeAgents(ctx context.Context) error {
 // something else is in it.
 func (e *Env) removeFiles(history bool) error {
 	dir := e.Dir
-	files := []string{dir.TunnelToken(), dir.TunnelConfig(), dir.Logs(), dir.Config()}
+	files := []string{dir.TunnelToken(), dir.TunnelConfig(), dir.Logs(), dir.Programs(), dir.Config()}
 	if history {
 		files = append(files, dir.History())
 	}

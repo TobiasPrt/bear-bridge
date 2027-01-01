@@ -35,10 +35,19 @@ Setup needs a lot of rights in your account for a few minutes, so it holds them 
 | Settings of the tunnel program, without anything personal | `cloudflared.yml`, readable by you only |
 | Earlier versions of notes, as plain text | `history/`, readable by you only |
 | Log without note text, titles, tokens and email addresses | `logs/`, readable by you only |
+| The programs that run in the background, when you use the Mac app | `programs/` |
 | Access to your Cloudflare account, by sign-in or API token | nowhere |
 | Secrets of bots | nowhere; you copy them once |
 
 All files are in `~/Library/Application Support/bear-bridge`.
+
+## What it reads from Bear
+
+Notes are read and changed only with Bear's own command line tool. If you want it, bear-bridge also looks in Bear's two settings files whether the app lock is on, whether Bear Pro is active, and whether and when iCloud sync ran. It does so only after you click "Look for me" in the app, or with `--bear-settings` in the Terminal. It changes nothing there and keeps nothing of it. macOS wants your permission for this, and has no smaller one than reading and changing everything in Bear's two folders. Leave it off if you do not want that, and look at these settings yourself.
+
+## The Mac app
+
+The app shows what the `bear-bridge` program inside it does, and has no rights of its own. It asks GitHub for the number of the newest version when you look at the status. GitHub sees your IP address then, and nothing about your setup. The app replaces nothing by itself. "Report a problem" opens a page on GitHub that is filled in. The app leaves out addresses, names and note text, and nothing is sent until you send it.
 
 ## What it does not protect against
 

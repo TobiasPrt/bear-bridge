@@ -38,17 +38,23 @@ func (p places) zoneOf(host string) (cloudflare.Zone, error) {
 func (e *Env) chooseAddress(ctx context.Context, cf *cloudflare.Client, c *config.Config, before config.Config) (made bool, err error) {
 	account := c.Cloudflare.AccountID
 	var p places
-	err = e.waiting("address", "Look for addresses", func() (err error) {
-		if p.subdomain, err = cf.Subdomain(ctx, account); err != nil {
+	look := func() error {
+		err := e.waiting("address", "Look for addresses", func() (err error) {
+			if p.subdomain, err = cf.Subdomain(ctx, account); err != nil {
+				return err
+			}
+			if p.zones, err = cf.Zones(ctx, account); cloudflare.Forbidden(err) && !e.signedIn {
+				err = nil // a token without the lines for a domain: a free address needs none
+			}
 			return err
+		})
+		if err != nil {
+			return e.explain("Address", err)
 		}
-		if p.zones, err = cf.Zones(ctx, account); cloudflare.Forbidden(err) && !e.signedIn {
-			err = nil // a token without the lines for a domain: a free address needs none
-		}
-		return err
-	})
-	if err != nil {
-		return false, e.explain("Address", err)
+		return nil
+	}
+	if err := look(); err != nil {
+		return false, err
 	}
 
 	// check says whether the address can be used. An error of Cloudflare ends
@@ -95,6 +101,12 @@ func (e *Env) chooseAddress(ctx context.Context, cf *cloudflare.Client, c *confi
 			host, err = e.askAddressOfProgram(ctx, p, c.Host, why, check)
 		} else {
 			host, err = e.askAddress(ctx, p, c.Host, check)
+		}
+		if errors.Is(err, errAgain) {
+			if err := look(); err != nil {
+				return made, err
+			}
+			continue
 		}
 		if err != nil {
 			return made, err
@@ -159,7 +171,7 @@ func (e *Env) askAddressOfProgram(ctx context.Context, p places, host, why strin
 	if why != "" {
 		more["error"] = why
 	}
-	return e.ask(ctx, question{ID: "address", Kind: kindAddress, Text: "Pick your address", Preset: host, Check: check, More: more})
+	return e.ask(ctx, question{ID: "address", Kind: kindAddress, Text: "Pick your address", Preset: host, Check: check, Again: true, More: more})
 }
 
 // askAddress asks a person, in up to three questions.

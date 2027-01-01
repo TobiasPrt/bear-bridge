@@ -41,6 +41,7 @@ type message struct {
 	Answer any    `json:"answer"`
 	Check  any    `json:"check"`
 	Back   bool   `json:"back"`
+	Again  bool   `json:"again"`
 	Cancel bool   `json:"cancel"`
 	broken bool
 }
@@ -174,7 +175,18 @@ func (e *Env) warn(id, format string, args ...any) {
 
 func (e *Env) fail(id, what string, err error, fix string) {
 	e.UI.Fail(what+": "+err.Error(), fix)
-	e.tell(id, stateFailed, what, object{"error": err.Error(), "fix": fix})
+	e.tell(id, stateFailed, what, object{"error": err.Error(), "fix": fix, "do": command(fix)})
+}
+
+// command finds the command in an advice, for a program that has a button for
+// it. It is empty when the owner has to do something.
+func command(fix string) string {
+	for _, c := range []string{"setup", "restart"} {
+		if strings.HasPrefix(fix, "run: bear-bridge "+c) {
+			return c
+		}
+	}
+	return ""
 }
 
 // open opens a page in the browser. A program opens it itself.
@@ -192,7 +204,10 @@ func (e *Env) open(id, url string) {
 // ErrStopped means that the owner ended the dialog.
 var ErrStopped = errors.New("stopped; run the command again to go on")
 
-var errBack = errors.New("back to the question before")
+var (
+	errBack  = errors.New("back to the question before")
+	errAgain = errors.New("look again what there is to choose")
+)
 
 type option struct {
 	Value string `json:"value"`
@@ -213,6 +228,7 @@ type question struct {
 	Options                []option
 	Check                  func(string) error
 	Back                   bool   // a program may go back to the question before
+	Again                  bool   // a program may ask to look again what there is to choose
 	More                   object // for a program
 }
 
@@ -319,6 +335,9 @@ func (w *Wire) ask(ctx context.Context, q question, check func(string) error) (s
 	if q.Back {
 		event["back"] = true
 	}
+	if q.Again {
+		event["again"] = true
+	}
 	for k, v := range q.More {
 		event[k] = v
 	}
@@ -345,6 +364,8 @@ func (w *Wire) ask(ctx context.Context, q question, check func(string) error) (s
 			continue
 		case m.Back && q.Back:
 			return "", errBack
+		case m.Again && q.Again:
+			return "", errAgain
 		}
 		if value, ok := text(m.Check); ok {
 			checked := object{"id": q.ID, "value": value, "ok": true}

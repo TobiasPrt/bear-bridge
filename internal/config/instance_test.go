@@ -19,9 +19,9 @@ func TestInstance(t *testing.T) {
 	if err != nil || real.Test() || real.Name != "bear-bridge" || real.Listen != DefaultListen || real.Metrics != DefaultMetrics || real.Variables() != nil {
 		t.Errorf("without variables: %+v %v", real, err)
 	}
-	vars := map[string]string{"BEAR_BRIDGE_TEST": "one", "BEAR_BRIDGE_TEST_PORT": "20000", "BEAR_BRIDGE_TEST_CLOUDFLARE": "http://127.0.0.1:9000", "BEAR_BRIDGE_TEST_CLOUDFLARED": "/x"}
+	vars := map[string]string{"BEAR_BRIDGE_TEST": "one", "BEAR_BRIDGE_TEST_PORT": "20000", "BEAR_BRIDGE_TEST_CLOUDFLARE": "http://127.0.0.1:9000", "BEAR_BRIDGE_TEST_CLOUDFLARED": "/x", "BEAR_BRIDGE_TEST_MAC": "/mac"}
 	one, err := instance(t, vars)
-	if err != nil || !one.Test() || one.Name != "bear-bridge-test-one" || one.Listen != "127.0.0.1:20000" || one.Metrics != "127.0.0.1:20001" || one.Cloudflared != "/x" {
+	if err != nil || !one.Test() || one.Name != "bear-bridge-test-one" || one.Listen != "127.0.0.1:20000" || one.Metrics != "127.0.0.1:20001" || one.Cloudflared != "/x" || one.Mac != "/mac" {
 		t.Errorf("test setup: %+v %v", one, err)
 	}
 	a, _ := real.Dir()
@@ -30,7 +30,7 @@ func TestInstance(t *testing.T) {
 		t.Errorf("folders: %s, %s", a, b)
 	}
 	// The background jobs are the same instance again.
-	if again, err := instance(t, one.Variables()); err != nil || again.Name != one.Name || again.Cloudflare != one.Cloudflare {
+	if again, err := instance(t, one.Variables()); err != nil || again.Name != one.Name || again.Cloudflare != one.Cloudflare || again.Mac != one.Mac {
 		t.Errorf("in a background job: %+v %v", again, err)
 	}
 
@@ -41,6 +41,8 @@ func TestInstance(t *testing.T) {
 		"another computer":      {"BEAR_BRIDGE_TEST": "x", "BEAR_BRIDGE_TEST_CLOUDFLARE": "http://192.0.2.1:9000"},
 		"a path in the address": {"BEAR_BRIDGE_TEST": "x", "BEAR_BRIDGE_TEST_CLOUDFLARE": "http://127.0.0.1:9000/x"},
 		"cloudflared alone":     {"BEAR_BRIDGE_TEST": "x", "BEAR_BRIDGE_TEST_CLOUDFLARED": "/x"},
+		"a Mac alone":           {"BEAR_BRIDGE_TEST": "x", "BEAR_BRIDGE_TEST_MAC": "/x"},
+		"a Mac somewhere":       {"BEAR_BRIDGE_TEST": "x", "BEAR_BRIDGE_TEST_CLOUDFLARE": "http://127.0.0.1:9000", "BEAR_BRIDGE_TEST_MAC": "x"},
 		"no port":               {"BEAR_BRIDGE_TEST": "x", "BEAR_BRIDGE_TEST_PORT": "80"},
 	} {
 		if i, err := instance(t, vars); err == nil {

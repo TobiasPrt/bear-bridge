@@ -82,6 +82,9 @@ func (d Dir) TunnelConfig() string { return filepath.Join(string(d), "cloudflare
 func (d Dir) History() string      { return filepath.Join(string(d), "history") }
 func (d Dir) Logs() string         { return filepath.Join(string(d), "logs") }
 
+// Programs has the copies that the background jobs of the app run.
+func (d Dir) Programs() string { return filepath.Join(string(d), "programs") }
+
 // Excluded returns the tags that hide a note.
 func (c Config) Excluded() []string {
 	if c.ExcludeTags == nil {

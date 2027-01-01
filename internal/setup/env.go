@@ -43,12 +43,17 @@ type Env struct {
 	Look      func(name string) (string, error)
 	InUse     func(addr string) bool // whether a program listens there
 	Sleep     func(time.Duration)
+	Home      string // where Bear keeps its settings
 	AgentsDir string // ~/Library/LaunchAgents
 	UID       int
 	Bridge    string // path of this program that survives an update
+	Bundle    string // the folder with the programs, when they are in the app
 
 	endings  endings
 	signedIn bool // with the browser, not with an API token
+	// ReadSettings says that the owner wants Bear's settings to be read. macOS
+	// asks for a permission then.
+	ReadSettings bool
 }
 
 // NewEnv returns the real environment.
@@ -72,8 +77,22 @@ func NewEnv(instance config.Instance, dir config.Dir, version, guide, worker str
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
 		},
 		Look: func(name string) (string, error) { return look(self, name) }, InUse: inUse, Sleep: time.Sleep,
-		AgentsDir: filepath.Join(home, "Library", "LaunchAgents"), UID: os.Getuid(),
+		Home: home, AgentsDir: filepath.Join(home, "Library", "LaunchAgents"), UID: os.Getuid(),
 		Bridge: stablePath(self),
+	}
+	if real, err := filepath.EvalSymlinks(self); err == nil && strings.Contains(real, ".app/Contents/") {
+		e.Bundle = filepath.Dir(real)
+		e.Bridge = filepath.Join(dir.Programs(), filepath.Base(real))
+	}
+	if instance.Mac != "" {
+		e.Home = instance.Mac
+		run := e.Run
+		e.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if other := filepath.Join(instance.Mac, "bin", filepath.Base(name)); isProgram(other) {
+				name = other
+			}
+			return run(ctx, name, args...)
+		}
 	}
 	if instance.Cloudflare != "" {
 		e.Dash, e.SignIn = instance.Cloudflare, 0
@@ -84,6 +103,16 @@ func NewEnv(instance config.Instance, dir config.Dir, version, guide, worker str
 	e.ReadSecret = func() (string, error) { return readSecret(e.In) }
 	e.OpenURL = func(u string) error { _, err := e.Run(context.Background(), "/usr/bin/open", u); return err }
 	return e, nil
+}
+
+// read reads the config, also when there is none yet. A test never uses the real
+// Bear when it has a made-up Mac.
+func (e *Env) read() (config.Config, error) {
+	c, err := e.Dir.Read()
+	if c.BearCLI == "" && e.Instance.Mac != "" {
+		c.BearCLI = filepath.Join(e.Instance.Mac, "Bear.app", "Contents", "MacOS", "bearcli")
+	}
+	return c, err
 }
 
 // Talk makes the command talk to a program instead of a person.
@@ -98,11 +127,16 @@ func look(self, name string) (string, error) {
 	}
 	for _, dir := range []string{filepath.Dir(real), "/opt/homebrew/bin", "/usr/local/bin"} {
 		path := filepath.Join(dir, name)
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+		if isProgram(path) {
 			return path, nil
 		}
 	}
 	return exec.LookPath(name)
+}
+
+func isProgram(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
 }
 
 // stablePath turns Homebrew's path of one version into the path that always
@@ -139,6 +173,23 @@ func (e *Env) bear(c config.Config) bear.Client {
 func bearRunning(ctx context.Context, e *Env) bool {
 	_, err := e.Run(ctx, "/usr/bin/pgrep", "-x", "-U", fmt.Sprint(e.UID), "Bear")
 	return err == nil
+}
+
+// StartBear is the command that keeps Bear running.
+func (e *Env) StartBear(ctx context.Context) error {
+	c, err := e.Dir.Load()
+	if err != nil {
+		return err
+	}
+	if e.App == nil { // the background job, every 30 seconds
+		return e.KeepBear(ctx, c)
+	}
+	e.start("keep-bear", "", nil)
+	if err := e.KeepBear(ctx, c); err != nil {
+		return err
+	}
+	e.finish(nil)
+	return nil
 }
 
 // KeepBear starts Bear in the background when it is not running: hidden (-j)

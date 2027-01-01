@@ -67,7 +67,7 @@ func (e *Env) settingsVersion() string {
 // right and repairs the rest.
 func (e *Env) Setup(ctx context.Context) error {
 	defer e.Close()
-	before, err := e.Dir.Read()
+	before, err := e.read()
 	again := before.Host != ""
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -181,14 +181,18 @@ func (e *Env) checkMac(ctx context.Context, c config.Config, again bool) (cloudf
 		}
 	}
 	e.tell("bear_installed", stateDone, "Bear is installed", nil)
-	if !again {
-		e.UI.Text("Check in Bear's settings: Bear Pro is active, iCloud sync is on, and the app lock is off.")
+	if err := e.KeepBear(ctx, c); err != nil {
+		return "", err
+	}
+	// What Bear's settings say is not documented, so it stops nobody.
+	failed, unknown := e.checkBearSettings(ctx, !again)
+	if failed > 0 || unknown > 0 && !again {
 		if err := e.pause(ctx, "bear_settings", "Without these, agents see old notes or none."); err != nil {
 			return "", err
 		}
-	}
-	if err := e.KeepBear(ctx, c); err != nil {
-		return "", err
+		if failed > 0 {
+			e.checkBearSettings(ctx, false)
+		}
 	}
 	for {
 		err := e.waiting("bear_readable", "Read from Bear", func() error { return e.readBear(ctx, c) })

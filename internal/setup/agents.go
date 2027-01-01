@@ -56,7 +56,11 @@ func (e *Env) renderAgent(job string, c config.Config, cloudflared string, quic 
 	for k, v := range e.Instance.Variables() {
 		variables[k] = escaped(v)
 	}
-	values := map[string]any{"QUIC": quic, "Variables": variables}
+	cloudflared = e.jobPath(cloudflared)
+	values := map[string]any{"QUIC": quic, "Variables": variables, "App": ""}
+	if e.Bundle != "" {
+		values["App"] = AppID
+	}
 	for k, v := range map[string]string{
 		"Label":  e.label(job),
 		"Bridge": e.Bridge, "Cloudflared": cloudflared, "Dir": string(e.Dir), "Logs": e.Dir.Logs(),
@@ -75,6 +79,15 @@ func (e *Env) renderAgent(job string, c config.Config, cloudflared string, quic 
 // installAgents writes the LaunchAgents and (re)starts them, so that a new
 // version and a changed config take effect.
 func (e *Env) installAgents(ctx context.Context, c config.Config, cloudflared string, quic bool) error {
+	p, err := e.installPrograms()
+	defer p.keep()
+	if err != nil {
+		return fmt.Errorf("the programs could not be copied to %s: %w", short(e.Dir.Programs()), err)
+	}
+	return e.writeAndStart(ctx, c, cloudflared, quic)
+}
+
+func (e *Env) writeAndStart(ctx context.Context, c config.Config, cloudflared string, quic bool) error {
 	for _, dir := range []string{e.AgentsDir, e.Dir.Logs()} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err

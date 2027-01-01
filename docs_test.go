@@ -1,6 +1,7 @@
 package files_test
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -336,5 +337,53 @@ func TestJSONPageHasEveryID(t *testing.T) {
 	}
 	if found < 50 {
 		t.Errorf("docs_test.go does not understand internal/setup any more: %d ids", found)
+	}
+}
+
+// The app shows the assistants of the README, needs the same macOS as the README
+// says, and belongs to its background jobs.
+func TestAppAndReadmeAgree(t *testing.T) {
+	type assistant struct {
+		Name, Guide, First string
+		Tested, Cannot     bool
+	}
+	var inApp []assistant
+	if err := json.Unmarshal([]byte(read(t, "app/Resources/assistants.json")), &inApp); err != nil {
+		t.Fatal(err)
+	}
+	readme := read(t, "README.md")
+	link := regexp.MustCompile(`\]\(([^)]+)\)`)
+	var inReadme []assistant
+	for _, row := range rows(part(t, readme, "## Connect Claude, ChatGPT, Gemini or Grok to Bear")) {
+		if len(row) != 3 || !strings.Contains(row[1], "](https://") {
+			continue
+		}
+		links := link.FindAllStringSubmatch(row[1], -1)
+		a := assistant{Name: row[0], Guide: links[0][1], Tested: row[2] == "✅", Cannot: row[2] == "Cannot connect yet"}
+		if len(links) > 1 {
+			a.First = "https://github.com/TobiasPrt/bear-bridge" + links[1][1]
+		}
+		inReadme = append(inReadme, a)
+	}
+	if len(inReadme) < 5 || !slices.Equal(inApp, inReadme) {
+		t.Errorf("app/Resources/assistants.json and the table in the README differ:\n%+v\n%+v", inApp, inReadme)
+	}
+
+	plist := read(t, "app/Resources/Info.plist")
+	if !strings.Contains(plist, "<string>"+setup.AppID+"</string>") {
+		t.Errorf("app/Resources/Info.plist: the identifier is not %s", setup.AppID)
+	}
+	minimum := regexp.MustCompile(`(?m)^minimum=(\d+)\.0 `).FindStringSubmatch(read(t, "app/build.sh"))
+	if minimum == nil {
+		t.Fatal("docs_test.go does not understand app/build.sh any more")
+	}
+	for path, text := range map[string]string{
+		"README.md":                "macOS " + minimum[1] + " or newer",
+		"app/Package.swift":        `.macOS("` + minimum[1] + `.0")`,
+		"app/Resources/Info.plist": "<key>LSMinimumSystemVersion</key>\n\t<string>" + minimum[1] + ".0</string>",
+	} {
+		if !strings.Contains(read(t, path), text) {
+			t.Errorf("%s: the app needs macOS %s, as in app/build.sh", path, minimum[1])
+		}
 	}
 }

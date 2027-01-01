@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,10 +45,10 @@ const (
 
 // What is typed in a whole run of setup.
 var (
-	onOwnDomain   = []string{"", "", "2", "", "", ""} // Bear's settings, sign in, own domain, "bear", email, days
-	onFreeAddress = []string{"", "", "", "", "", ""}
+	onOwnDomain   = []string{"", "2", "", "", ""} // sign in, own domain, "bear", email, days
+	onFreeAddress = []string{"", "", "", "", ""}
 	keepAll       = []string{"", "", "", ""} // sign in, address, email, days
-	withToken     = []string{"", "2", cftest.Token, "2", "", "", ""}
+	withToken     = []string{"2", cftest.Token, "2", "", "", ""}
 )
 
 // The labels of the background jobs.
@@ -65,7 +66,8 @@ type fixture struct {
 	out     *bytes.Buffer
 	ran     []string
 	loaded  map[string]bool
-	noBear  bool // Bear is not running
+	noBear  bool           // Bear is not running
+	pages   sync.WaitGroup // that are still loading
 	opened  []string
 	running string            // version of the running bridge
 	foreign map[string]bool   // addresses that another program holds
@@ -76,6 +78,7 @@ type fixture struct {
 	broken    map[string]bool          // jobs that launchd never starts
 	noUDP     bool                     // the network lets no QUIC through
 	sleeps    string                   // minutes until this Mac sleeps
+	versions  map[string]string        // of the programs on this Mac
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -88,16 +91,41 @@ func newFixture(t *testing.T) *fixture {
 		Instance: config.Instance{Name: config.DefaultName}, Worker: files.Worker,
 		Run: f.run, Look: func(string) (string, error) { return "/opt/homebrew/bin/cloudflared", nil },
 		InUse: func(addr string) bool { return f.holder(addr) != "" },
-		Sleep: f.sleep, AgentsDir: filepath.Join(t.TempDir(), "LaunchAgents"), UID: 501,
-		Bridge: "/opt/homebrew/opt/bear-bridge/bin/bear-bridge",
+		Sleep: f.sleep, Home: t.TempDir(), AgentsDir: filepath.Join(t.TempDir(), "LaunchAgents"), UID: 501,
+		Bridge: "/opt/homebrew/opt/bear-bridge/bin/bear-bridge", ReadSettings: true,
 	}
 	f.env.ReadSecret = func() (string, error) { return readSecretLine(f.env.In) }
 	f.api.Origin, f.sleeps = f.mac, "0"
+	f.prefers(bearPreferences, map[string]any{keyProduct: "made-up-product", keyUntil: time.Now().Add(time.Hour), keySynced: time.Now().Add(-time.Hour)})
+	f.prefers(bearGroupPreferences, map[string]any{keyLock: false})
 	// The config names the fake bearcli before setup runs.
 	if err := f.env.Dir.Save(config.Config{BearCLI: f.bear.Path}); err != nil {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// prefers writes settings of Bear.
+func (f *fixture) prefers(file string, values map[string]any) {
+	f.t.Helper()
+	file = filepath.Join(f.env.Home, file)
+	var b strings.Builder
+	b.WriteString("<plist version=\"1.0\"><dict><key>Lists</key><array><string>of no interest</string><true/></array>")
+	for k, v := range values {
+		b.WriteString("<key>" + k + "</key>")
+		switch v := v.(type) {
+		case bool:
+			b.WriteString("<" + strconv.FormatBool(v) + "/>")
+		case time.Time:
+			b.WriteString("<date>" + v.UTC().Format(time.RFC3339) + "</date>")
+		default:
+			b.WriteString("<string>" + v.(string) + "</string>")
+		}
+	}
+	b.WriteString("</dict></plist>")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte(b.String()), 0o600)); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // browse is the browser of the owner, who clicks on Allow. The owner looks only
@@ -205,6 +233,13 @@ func (f *fixture) run(ctx context.Context, name string, args ...string) ([]byte,
 			return nil, failed
 		}
 		return []byte("state = running\n\tpid = " + jobPIDs[label] + "\n"), nil
+	case strings.HasPrefix(line, "plutil"):
+		return os.ReadFile(args[len(args)-1])
+	case len(args) == 1 && args[0] == "version":
+		if v := f.versions[name]; v != "" {
+			return []byte(v + "\n"), nil
+		}
+		return nil, failed
 	case strings.HasPrefix(line, "pmset"):
 		return []byte("Battery Power:\n sleep                1\nAC Power:\n displaysleep         10\n sleep                " + f.sleeps + "\n"), nil
 	case strings.HasPrefix(line, "lsof"):
@@ -497,7 +532,7 @@ func (f *fixture) checkAgents() {
 func TestSetupTwiceChangesNothing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.setup("", "", "2", "", "", "180")
+	f.setup("", "2", "", "", "180")
 	f.api.Writes()
 	before, config1, notes := f.snapshot(), f.config(), len(f.bear.Notes())
 
@@ -521,7 +556,7 @@ func TestSetupTwiceChangesNothing(t *testing.T) {
 	if err := f.env.Dir.Save(config.Config{BearCLI: f.bear.Path}); err != nil {
 		t.Fatal(err)
 	}
-	f.setup("", "", "2", "", "", "", "180") // it asks whether to take over the earlier one
+	f.setup("", "2", "", "", "", "180") // it asks whether to take over the earlier one
 	if w := f.wrote(); len(w) != 0 {
 		t.Errorf("without the config file it changed: %v", w)
 	}
@@ -769,7 +804,7 @@ func TestSetupLeavesForeignThingsAlone(t *testing.T) {
 			f := newFixture(t)
 			f.api.Edit(func() { tt.put(f.api) })
 			before := f.snapshot()
-			f.answer("", "", tt.way, "bear") // and nothing more: the owner gives up
+			f.answer("", tt.way, "bear") // and nothing more: the owner gives up
 			if err := f.env.Setup(t.Context()); !errors.Is(err, ErrStopped) {
 				t.Fatalf("got %v\n%s", err, f.out)
 			}
@@ -780,7 +815,7 @@ func TestSetupLeavesForeignThingsAlone(t *testing.T) {
 			if len(f.loaded) != 0 {
 				t.Error("installed although setup stopped")
 			}
-			f.setup("", "", tt.way, "bear", "notes", "", "") // another word
+			f.setup("", tt.way, "bear", "notes", "", "") // another word
 			f.record("setup-word-taken-" + strings.NewReplacer(" ", "-", ",", "").Replace(name) + ".txt")
 			f.shows("Done.", "https://notes.")
 			if !strings.HasPrefix(name, "Worker") {
@@ -855,7 +890,7 @@ func TestSetupGuidesThroughProblems(t *testing.T) {
 		}
 		return f.browse(u)
 	}
-	f.setup("", "", "", "9", "2", "My Notes", "a.b", host, "not an address", email, "0", "ten", "7")
+	f.setup("", "", "9", "2", "My Notes", "a.b", host, "not an address", email, "0", "ten", "7")
 	f.record("setup-with-problems.txt")
 	f.shows("goes to sleep after 10 minutes", "Enter a number from 1 to 2", "Use small letters, digits and hyphens", "exactly one level below example.com",
 		"That is not an email address", "Enter a number from 1 to 365", "Zero Trust is not switched on", "Zero Trust is on", "Done.")
@@ -882,11 +917,11 @@ func TestSetupWithAPIToken(t *testing.T) {
 	// Without the permissions for a domain there is still the free address.
 	f = newFixture(t)
 	f.api.Edit(func() { f.api.Fail["GET /zones"] = 403 })
-	f.setup("", "2", cftest.Token, "", "", "", "")
+	f.setup("2", cftest.Token, "", "", "", "")
 	f.shows("Done.", "https://"+free+"/mcp")
 
 	f = newFixture(t)
-	f.answer("", "2", "wrong-token")
+	f.answer("2", "wrong-token")
 	if err := f.env.Setup(t.Context()); err == nil || !strings.Contains(err.Error(), "listed permissions") || strings.Contains(err.Error(), "wrong-token") {
 		t.Errorf("wrong token: %v", err)
 	}

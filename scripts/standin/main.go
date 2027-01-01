@@ -12,11 +12,14 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -63,6 +66,7 @@ func run() error {
 	slow := flag.Int("slow", 0, "how many requests a new address fails at first")
 	broken := flag.Bool("no-tunnel", false, "a network that lets no tunnel through")
 	click := flag.Bool("no-page", false, "allow each sign-in at once, without a page to click on")
+	update := flag.String("release", "", "a newer version that the app finds on GitHub, such as 9.0.0")
 	flag.Parse()
 
 	vars := map[string]string{
@@ -80,7 +84,8 @@ func run() error {
 
 	// The background jobs need a program that stays, also after "go run".
 	home := filepath.Join(os.TempDir(), instance.Name)
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	mac := newMac(filepath.Join(home, "mac"))
+	if err := os.MkdirAll(mac.app(), 0o700); err != nil {
 		return err
 	}
 	self := filepath.Join(home, "standin")
@@ -103,8 +108,11 @@ func run() error {
 			return err
 		}
 	}
-	bear, err := beartest.Install(home)
+	bear, err := beartest.Install(mac.app())
 	if err != nil {
+		return err
+	}
+	if err := mac.change(url.Values{"bear": {"fine"}, "lock": {"off"}, "pro": {"on"}, "sync": {"on"}, "sleep": {"off"}}); err != nil {
 		return err
 	}
 	if len(bear.Notes()) == 0 {
@@ -123,19 +131,84 @@ func run() error {
 	api := cftest.Start()
 	defer api.Close()
 	api.Ask, api.Slow = !*click, *slow
+	var wait atomic.Int64
+	refuse := "" // the part of a call that fails
+	accounts, zones, sub := api.Accounts, api.Zones, api.Sub
 	if *fresh {
 		api.Sub, api.Zones, api.ZeroTrust = "", nil, false
-		asked := false
-		api.Refuse = func(call string) int {
-			if strings.HasSuffix(call, "/access/organizations") && !asked {
-				asked = true
-				time.AfterFunc(20*time.Second, func() { api.Edit(func() { api.ZeroTrust = true }) })
-			}
-			return 0
+	}
+	asked := !*fresh
+	api.Refuse = func(call string) int {
+		if strings.HasSuffix(call, "/access/organizations") && !asked {
+			asked = true
+			time.AfterFunc(20*time.Second, func() { api.Edit(func() { api.ZeroTrust = true }) })
 		}
+		if refuse != "" && strings.Contains(call, refuse) {
+			return http.StatusInternalServerError
+		}
+		return 0
 	}
 	go func() {
 		log.Fatal(http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// What the app asks GitHub.
+			if r.Host == "api.github.com" || strings.HasPrefix(r.URL.Path, "/repos/") {
+				if *update == "" {
+					http.NotFound(w, r)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v" + *update, "html_url": "https://github.com/TobiasPrt/bear-bridge/releases/tag/v" + *update})
+				return
+			}
+			// Change this Mac or Cloudflare, to see what happens.
+			if r.URL.Path == "/standin" && r.Method == http.MethodPost {
+				q := r.URL.Query()
+				if q.Has("release") {
+					*update = q.Get("release")
+				}
+				if q.Has("tunnel") {
+					_ = os.Remove(filepath.Join(home, noTunnel))
+					if q.Get("tunnel") == "off" {
+						_ = os.WriteFile(filepath.Join(home, noTunnel), nil, 0o600)
+					}
+				}
+				if q.Has("wait") { // milliseconds before each answer
+					ms, _ := strconv.Atoi(q.Get("wait"))
+					wait.Store(int64(ms))
+				}
+				api.Edit(func() {
+					if q.Has("refuse") {
+						refuse = q.Get("refuse")
+					}
+					if q.Has("slow") {
+						api.Slow, _ = strconv.Atoi(q.Get("slow"))
+					}
+					if q.Has("login") {
+						api.ZeroTrust = q.Get("login") == "on"
+					}
+					if q.Has("accounts") {
+						api.Accounts = accounts[:1]
+						if q.Get("accounts") == "two" {
+							api.Accounts = append(slices.Clone(accounts[:1]), map[string]any{"id": "account-2", "name": "Garden club"})
+						}
+					}
+					if q.Has("domain") {
+						api.Zones = nil
+						if q.Get("domain") == "on" {
+							api.Zones = zones
+						}
+					}
+					if q.Has("name") {
+						api.Sub = ""
+						if q.Get("name") == "on" {
+							api.Sub = sub
+						}
+					}
+				})
+				if err := mac.change(q); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+				}
+				return
+			}
 			// What the stand-in holds, to look at it.
 			if r.URL.Path == "/standin" {
 				w.Header().Set("Content-Type", "application/json")
@@ -150,11 +223,12 @@ func run() error {
 				return
 			}
 			log.Println(r.Method, r.Host, r.URL.Path)
+			time.Sleep(time.Duration(wait.Load()) * time.Millisecond)
 			api.ServeHTTP(w, r)
 		})))
 	}()
 
-	vars["BEAR_BRIDGE_TEST_CLOUDFLARED"] = self
+	vars["BEAR_BRIDGE_TEST_CLOUDFLARED"], vars["BEAR_BRIDGE_TEST_MAC"] = self, mac.folder
 	fmt.Printf("The stand-in runs until you press Ctrl-C. It forgets everything then.\n\nIn another window, before you start bear-bridge or the app from there:\n\n")
 	for _, k := range slices.Sorted(maps.Keys(vars)) {
 		fmt.Printf("  export %s=%s\n", k, vars[k])

@@ -5,6 +5,10 @@
 <dict>
 	<key>Label</key>
 	<string>{{.Label}}</string>
+{{- if .App}}
+	<key>AssociatedBundleIdentifiers</key>
+	<string>{{.App}}</string>
+{{- end}}
 	<key>ProgramArguments</key>
 	<array>
 		<string>{{.Bridge}}</string>

@@ -61,7 +61,7 @@ bear-bridge has no server of its own and collects nothing. What an assistant rea
 - **You can hide notes.** Assistants do not see notes that are locked or tagged `#private`.
 - **You set the rules.** Write them in one note in Bear, the "Agent guide". Every assistant gets it, and none can change it.
 - **No risky actions.** Assistants cannot delete attachments, or rename and delete tags across notes. New tools in a Bear update stay off until they are reviewed here.
-- **Help with problems.** `bear-bridge doctor` checks every part and says what to do. `bear-bridge setup` can be run again to repair things.
+- **Help with problems.** The app shows what is wrong and has a button for it. In the Terminal, `bear-bridge doctor` and `bear-bridge setup` do the same.
 
 ## Quick start
 
@@ -70,11 +70,14 @@ bear-bridge has no server of its own and collects nothing. What an assistant rea
 - A Mac that is always on, with you logged in. It must not sleep.
 - Bear 3.0.8 or newer on that Mac, with Bear Pro and iCloud sync on, and its app lock off.
 - A [Cloudflare](https://dash.cloudflare.com/sign-up) account. The free plan is enough. You do not need a domain.
-- [Homebrew](https://brew.sh).
+
+The app and `bear-bridge check` help you with this list.
 
 ### 2. Install
 
-Open the Terminal app on that Mac and run:
+**With the app.** It needs macOS 15 or newer and brings everything with it. Download `Bear-Bridge.dmg` from the [newest release](https://github.com/TobiasPrt/bear-bridge/releases/latest), drag Bear Bridge into Applications and open it. It leads you through the setup, step by step. [More about the app](#the-app)
+
+**In the Terminal.** It does the same without an app. You need [Homebrew](https://brew.sh):
 
 ```sh
 brew tap TobiasPrt/bear-bridge https://github.com/TobiasPrt/bear-bridge
@@ -82,6 +85,8 @@ brew install TobiasPrt/bear-bridge/bear-bridge
 ```
 
 ### 3. Set it up
+
+Click Start in the app, or run this in the Terminal:
 
 ```sh
 bear-bridge setup
@@ -100,7 +105,18 @@ It goes through four things:
 
 If Zero Trust, Cloudflare's login service, is not switched on yet, setup opens the page for it. Choose the Free plan there. Cloudflare asks for a payment card, but charges nothing.
 
-`bear-bridge check` tells you before the setup whether your Mac is ready.
+`bear-bridge check` tells you before the setup whether your Mac is ready. Look yourself whether Bear Pro and sync are on and Bear's app lock is off, because macOS protects Bear's settings.
+
+<details>
+<summary><strong>Let bear-bridge look at Bear's settings</strong></summary>
+
+<br>
+
+You can also let it look: click "Look for me" in the app. In the Terminal, run `bear-bridge check --bear-settings`. Your Mac then wants your permission. Up to macOS 26 it asks whether the app may access data from other apps. macOS 27 blocks it first. Open System Settings, Privacy & Security, Files & Folders, and switch on both lines for Bear. In the Terminal, the permission goes to the Terminal app.
+
+This permission covers everything in Bear's folders. bear-bridge reads only these three settings and changes nothing there. Everything else works without it.
+
+</details>
 
 <details>
 <summary><strong>Use an API token instead of signing in</strong></summary>
@@ -162,7 +178,7 @@ Give your assistant your address, such as `https://bear.yourname.workers.dev/mcp
 
 ### Bots that run without you
 
-A bot that runs with nobody there to enter a code needs a token. Run `bear-bridge token add my-bot` on the Mac, and give the bot what it shows.
+A bot that runs with nobody there to enter a code needs a token. In the app, open Bots and click Add bot. Or run `bear-bridge token add my-bot` on the Mac. Give the bot what it shows.
 
 <details>
 <summary><strong>How tokens work</strong></summary>
@@ -207,7 +223,17 @@ Gemini needs this. Add `https://oauth-redirect.googleusercontent.com/r/*` and `h
 
 </details>
 
+## The app
+
+Your notes stay online when the app is closed: small programs in the background do the work, and they start with your Mac. You can move the app. Open it again to see whether everything works, to connect another assistant, or to add and remove bots.
+
+- **Update.** The app says when there is a newer version, and opens its page. Download it, replace the app in Applications and open it once. It then updates the programs in the background.
+- **You used Homebrew before.** Open the app and click "Use this app". Your address, answers, bots and the saved versions of notes stay. Both never run at the same time. Afterwards you can remove the old one with `brew uninstall bear-bridge`. If you click "Leave it alone", nothing changes.
+- **Remove it.** Click Remove in the app first. That takes everything away from your Mac and from Cloudflare. Then put the app in the Bin. If you only put it in the Bin, your notes stay online.
+
 ## Everyday commands
+
+The app needs none of these. They are for the Terminal.
 
 ```sh
 # Check everything and see what to fix
@@ -232,7 +258,7 @@ bear-bridge restart
 bear-bridge remove
 ```
 
-`bear-bridge doctor --cloudflare` also compares the settings at Cloudflare. For that you sign in, or use an API token with the permissions of setup; Read is enough everywhere. `bear-bridge version` shows the version, and `bear-bridge help` lists all commands. With `--dir` and a full path before the command, bear-bridge uses another folder for its settings and history. Programs can run the commands too, such as `bear-bridge setup --json`: [docs/json.md](docs/json.md) explains how.
+`bear-bridge doctor --cloudflare` also compares the settings at Cloudflare. For that you sign in, or use an API token with the permissions of setup; Read is enough everywhere. `bear-bridge jobs` shows which version runs in the background, and `bear-bridge take-over` lets this one do it, for example after you used the app. `bear-bridge version` shows the version, and `bear-bridge help` lists all commands. With `--dir` and a full path before the command, bear-bridge uses another folder for its settings and history. Programs can run the commands too, such as `bear-bridge setup --json`: [docs/json.md](docs/json.md) explains how.
 
 ### Update from version 0.2.1 or older
 
@@ -464,6 +490,8 @@ brew uninstall bear-bridge
 ```
 
 The first command asks what should go, and then removes the background jobs, the settings, and the address, the login and the bots at Cloudflare. It keeps the saved versions of your notes unless you choose otherwise. Your notes in Bear stay in any case.
+
+With the app: open it, click "Remove" at the top, then "Remove…". This also deletes the saved versions. Then put the app in the Bin.
 
 Is the program gone already? Then do it by hand:
 

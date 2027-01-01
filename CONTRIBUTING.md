@@ -22,6 +22,23 @@ node --test worker/*.test.mjs
 
 The last one tests the front door and needs Node 22 or newer, but no packages. `gofmt` must print nothing. The tests use stand-ins for Bear, Cloudflare and the background jobs. They need no account, and they do not touch an installed bear-bridge.
 
+### Build and test the Mac app
+
+You need Xcode or its command line tools, with Swift 5.10 or newer. You do not open Xcode.
+
+```sh
+swift test --package-path app
+app/build.sh
+```
+
+The script puts `bear-bridge.app` and `Bear-Bridge.dmg` into `dist`, for Apple silicon and Intel. It builds bear-bridge, downloads cloudflared once, compares its checksum, and puts both into the app. While you work on the app, `app/build.sh --native --no-dmg` is faster. `--version 9.9.9` gives it another version.
+
+This app is signed for your own Mac only. To give it to others, there are two more scripts: `app/sign.sh` signs the app and the two programs in it, and `app/pack.sh` makes the .dmg. Each explains itself at the top.
+
+To update cloudflared, change its version and the two checksums at the top of `app/build.sh`. The script stops when cloudflared needs a newer macOS than the app.
+
+The app knows nothing about Bear or Cloudflare. It runs bear-bridge with `--json`, and shows what it says. If a screen needs more, add it there, with a test and a line in [docs/json.md](docs/json.md).
+
 ### See the commands without an account
 
 This runs the real dialogs in your terminal, with the same stand-ins:
@@ -43,6 +60,7 @@ With these variables, bear-bridge uses names, a folder and ports of its own, on 
 | `BEAR_BRIDGE_TEST_PORT` | The first of two ports. Without it, 18377. |
 | `BEAR_BRIDGE_TEST_CLOUDFLARE` | A stand-in for Cloudflare on this Mac. Without it, the real Cloudflare is used. |
 | `BEAR_BRIDGE_TEST_CLOUDFLARED` | A stand-in for the tunnel program. |
+| `BEAR_BRIDGE_TEST_MAC` | A folder with a stand-in for Bear, its settings and the browser. Without it, those of this Mac are used. |
 
 The stand-in also brings a Bear with made-up notes:
 
@@ -51,6 +69,32 @@ go run ./scripts/standin
 ```
 
 It prints the variables. Set them in another window and run the commands there. `--new-account` makes an account without anything in it, `--no-tunnel` a network that blocks the private line, and `--slow 5` an address that needs a moment. Run `bear-bridge remove` before you end the stand-in.
+
+To try the app with it, give the app the same variables:
+
+```sh
+open -n --env BEAR_BRIDGE_TEST=demo --env BEAR_BRIDGE_TEST_CLOUDFLARE=http://127.0.0.1:18376 dist/bear-bridge.app
+```
+
+Add one `--env` for each line that the stand-in prints. In the end, click "Remove" in the app.
+
+While the stand-in runs, you can make things go wrong, to see each screen:
+
+```sh
+curl -X POST 'http://127.0.0.1:18376/standin?bear=closed&sleep=on'
+```
+
+| Switch | What it does |
+| --- | --- |
+| `bear=fine`, `closed` or `missing` | Bear runs, is closed, or is not installed |
+| `lock=on`, `pro=off`, `sync=off` | Bear's settings; `unknown` is as if Bear does not say |
+| `sleep=on` | this Mac may sleep |
+| `login=off`, `accounts=two`, `domain=off`, `name=off` | what the Cloudflare account has |
+| `tunnel=off` | the private line is down |
+| `refuse=POST /accounts` | Cloudflare refuses what contains this; empty ends it |
+| `wait=500`, `slow=5` | each answer takes 500 ms; the address needs a moment |
+| `release=9.0.0` | GitHub has this version |
+| `browser=off` | the sign-in page does not open by itself |
 
 ### Test with the real Bear
 
@@ -75,6 +119,7 @@ This uses Bear on your Mac. It sees only notes tagged `#bridge-test`, makes a fe
 | `internal/history` | the saved versions |
 | `internal/config` | the settings file |
 | `internal/logfile` | the log |
+| `app` | the Mac app |
 | `deploy` | the background jobs |
 | `docs/json.md` | how programs talk to the commands |
 | `docs/releases` | what is new in each version |

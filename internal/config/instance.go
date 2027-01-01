@@ -26,6 +26,10 @@ type Instance struct {
 	Cloudflare string
 	// Cloudflared replaces the tunnel program. Only with a stand-in.
 	Cloudflared string
+	// Mac is a folder that stands in for this Mac: Bear's settings are read from
+	// there, and programs in its folder "bin" replace those of macOS. Only with a
+	// stand-in.
+	Mac string
 }
 
 // The variables that make a test setup. They have no effect one by one: without
@@ -35,6 +39,7 @@ const (
 	envPort        = "BEAR_BRIDGE_TEST_PORT"        // the first of two ports
 	envCloudflare  = "BEAR_BRIDGE_TEST_CLOUDFLARE"  // the stand-in
 	envCloudflared = "BEAR_BRIDGE_TEST_CLOUDFLARED" // the stand-in of the tunnel program
+	envMac         = "BEAR_BRIDGE_TEST_MAC"         // the folder that stands in for this Mac
 )
 
 // InstanceFrom reads the instance from the environment.
@@ -42,7 +47,7 @@ func InstanceFrom(getenv func(string) string) (Instance, error) {
 	i := Instance{Name: DefaultName, Listen: DefaultListen, Metrics: DefaultMetrics}
 	name := getenv(envName)
 	if name == "" {
-		if getenv(envCloudflare) != "" || getenv(envCloudflared) != "" || getenv(envPort) != "" {
+		if getenv(envCloudflare) != "" || getenv(envCloudflared) != "" || getenv(envMac) != "" || getenv(envPort) != "" {
 			return i, errors.New(envName + " is missing: a test setup needs a name of its own")
 		}
 		return i, nil
@@ -67,8 +72,11 @@ func InstanceFrom(getenv func(string) string) (Instance, error) {
 			return i, errors.New(envCloudflare + " must be like http://127.0.0.1:9000")
 		}
 		i.Cloudflared = getenv(envCloudflared)
-	} else if getenv(envCloudflared) != "" {
-		return i, errors.New(envCloudflared + " needs " + envCloudflare)
+		if i.Mac = getenv(envMac); i.Mac != "" && !filepath.IsAbs(i.Mac) {
+			return i, errors.New(envMac + " must be a full path")
+		}
+	} else if getenv(envCloudflared) != "" || getenv(envMac) != "" {
+		return i, errors.New(envCloudflared + " and " + envMac + " need " + envCloudflare)
 	}
 	return i, nil
 }
@@ -93,6 +101,9 @@ func (i Instance) Variables() map[string]string {
 	v := map[string]string{envName: i.Name[len(DefaultName+"-test-"):]}
 	if i.Cloudflare != "" {
 		v[envCloudflare] = i.Cloudflare
+	}
+	if i.Mac != "" {
+		v[envMac] = i.Mac
 	}
 	return v
 }
