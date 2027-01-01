@@ -35,6 +35,7 @@ type Env struct {
 
 	Run       func(ctx context.Context, name string, args ...string) ([]byte, error)
 	Look      func(name string) (string, error)
+	InUse     func(addr string) bool // whether a program listens there
 	Sleep     func(time.Duration)
 	AgentsDir string // ~/Library/LaunchAgents
 	UID       int
@@ -61,7 +62,7 @@ func NewEnv(dir config.Dir, version, guide string) (*Env, error) {
 			defer cancel()
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
 		},
-		Look: exec.LookPath, Sleep: time.Sleep,
+		Look: exec.LookPath, InUse: inUse, Sleep: time.Sleep,
 		AgentsDir: filepath.Join(home, "Library", "LaunchAgents"), UID: os.Getuid(),
 		Bridge: stablePath(self),
 	}

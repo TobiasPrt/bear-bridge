@@ -15,11 +15,16 @@ import (
 	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
 )
 
+const (
+	serverLabel = "bear-bridge.server"
+	tunnelLabel = "bear-bridge.tunnel"
+)
+
 // agents are the LaunchAgents, in the order in which they start.
 var agents = []struct{ file, label, what string }{
 	{"bear.plist", "bear-bridge.bear", "keeps Bear running"},
-	{"server.plist", "bear-bridge.server", "the bridge"},
-	{"tunnel.plist", "bear-bridge.tunnel", "the tunnel"},
+	{"server.plist", serverLabel, "the bridge"},
+	{"tunnel.plist", tunnelLabel, "the tunnel"},
 }
 
 func (e *Env) agentFile(label string) string { return filepath.Join(e.AgentsDir, label+".plist") }
