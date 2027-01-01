@@ -6,7 +6,7 @@ All notable changes to bear-bridge. The format follows [Keep a Changelog](https:
 
 ### Added
 
-- **A Mac app.** Download it, sign in with Cloudflare, pick an address, and your notes are online. It checks your Mac and Bear, says what to fix, and shows later whether everything works. It connects assistants, adds and removes bots, and takes everything away again. It needs macOS 15 or newer and no Homebrew. If you used Homebrew before, it can take over your setup.
+- **A Mac app.** Download it, sign in with Cloudflare, pick an address, and your notes are online. It checks your Mac and Bear, says what to fix, and shows later whether everything works. It connects assistants, adds and removes bots, and takes everything away again. It is signed and checked by Apple, and needs macOS 15 or newer and no Homebrew. If you used Homebrew before, it can take over your setup.
 - You no longer need a domain. Setup gives you a free address, such as `bear.yourname.workers.dev`, or one on your own domain as before.
 - You sign in with Cloudflare in the browser instead of creating an API token. The access is used once, given back at the end and not stored. An API token still works as the second choice.
 - Setup tests the whole way at the end, from the internet to your Mac.

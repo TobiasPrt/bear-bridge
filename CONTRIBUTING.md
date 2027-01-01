@@ -33,7 +33,7 @@ app/build.sh
 
 The script puts `bear-bridge.app` and `Bear-Bridge.dmg` into `dist`, for Apple silicon and Intel. It builds bear-bridge, downloads cloudflared once, compares its checksum, and puts both into the app. While you work on the app, `app/build.sh --native --no-dmg` is faster. `--version 9.9.9` gives it another version.
 
-This app is signed for your own Mac only. To give it to others, there are two more scripts: `app/sign.sh` signs the app and the two programs in it, and `app/pack.sh` makes the .dmg. Each explains itself at the top.
+This app is signed for your own Mac only. GitHub signs the one that others download, see "Releasing". Every script in `app` explains itself at the top.
 
 To update cloudflared, change its version and the two checksums at the top of `app/build.sh`. The script stops when cloudflared needs a newer macOS than the app.
 
@@ -119,7 +119,7 @@ This uses Bear on your Mac. It sees only notes tagged `#bridge-test`, makes a fe
 | `internal/history` | the saved versions |
 | `internal/config` | the settings file |
 | `internal/logfile` | the log |
-| `app` | the Mac app |
+| `app` | the Mac app, and how it is built and signed |
 | `deploy` | the background jobs |
 | `docs/json.md` | how programs talk to the commands |
 | `docs/releases` | what is new in each version |
@@ -143,11 +143,66 @@ Everything is in one pull request. For version 1.2.3:
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [1.2.3] - YYYY-MM-DD`. Add the link for the version at the end of the file.
 3. Write `docs/releases/v1.2.3.md`, see below.
 4. Run `go test ./...`. It says what is missing. `go run ./scripts/release` shows the text of the release and changes nothing. It asks GitHub what is there, so it needs the `gh` command, signed in.
-5. Merge. GitHub runs the tests, then creates the tag and the release. This takes a few minutes. Until then, Homebrew cannot install the new version.
+5. Merge. GitHub runs the tests, signs the Mac app, lets Apple check it, and then creates the tag and the release with `Bear-Bridge.dmg`. This takes about half an hour. Until then, Homebrew cannot install the new version.
 
-Never create a tag or a release by hand. If the job fails, run it again: it does only what is missing.
+Never create a tag or a release by hand. If a job fails, there is no new release yet, and its log says what to do. Then run the failed jobs again: they do only what is missing. While a release is being prepared, it is a draft, which only the owner sees.
+
+### Try the signing
+
+Do this before a release, above all before the first one and after you replaced a secret:
+
+```sh
+gh workflow run ci.yml --ref main
+```
+
+GitHub then signs and checks the app on `main` exactly as for a release, but creates no tag and no release. Under Actions, the finished run has the file `signed`. Download it with the browser, unpack it and open the disk image: the Mac must not warn you. Everybody who is signed in to GitHub can download it for seven days.
+
+### The certificate of the app
+
+macOS opens an app from the internet without a warning only when its maker has signed it and Apple has checked it. For both, the environment "release" has these secrets. Only the job "sign" on `main` gets them, never a pull request.
+
+| Secret | What it is |
+| --- | --- |
+| `APP_CERTIFICATE` | the Developer ID certificate with its private key, a .p12 file in base64 |
+| `APP_CERTIFICATE_PASSWORD` | the password of this file |
+| `NOTARY_KEY` | the key for App Store Connect, a .p8 file |
+| `NOTARY_KEY_ID` | the Key ID of it |
+| `NOTARY_ISSUER_ID` | the Issuer ID of the team |
+
+Create the certificate. This needs a membership in the Apple Developer Program, and only its Account Holder can do it:
+
+1. Open Keychain Access. In the menu Keychain Access, choose Certificate Assistant, "Request a Certificate From a Certificate Authority…". Enter your email address, choose "Saved to disk" and save the file.
+2. Open [Certificates](https://developer.apple.com/account/resources/certificates/add) on developer.apple.com. Choose "Developer ID Application" and click Continue.
+3. Choose **G2 Sub-CA**, and the file from step 1. Certificates of the older one end on February 1, 2027.
+4. Download the certificate and double-click it.
+5. In Keychain Access, choose "login" and "My Certificates". Right-click "Developer ID Application: …", choose Export, the format .p12, and a new, long password.
+
+Create the key:
+
+1. Open [Users and Access](https://appstoreconnect.apple.com/access/integrations/api) in App Store Connect, and there Integrations, App Store Connect API, Team Keys. The first time, the Account Holder has to click "Request Access".
+2. Click "Generate API Key" or +. Call it `bear-bridge notarization` and choose the access **Developer**.
+3. Download the key. This works only once. Leave the name of the file as it is, because it has the Key ID.
+4. Copy the Issuer ID. It is above the list.
+
+Save both on GitHub. The script tries them first and prints no secret:
+
+```sh
+app/secrets.sh ~/Downloads/certificate.p12 ~/Downloads/AuthKey_ABC123.p8
+```
+
+Put the two files and the password into your password manager, and delete the files. Then try the signing.
+
+**When the certificate ends.** It is valid for one year. From 30 days before, the job "sign" warns you. Create a new one in the same way and run `app/secrets.sh` with the .p12 file only. Apps that are signed already still open. Do **not** revoke the old certificate: then the app no longer opens on any Mac. Revoke it only when somebody else has the private key.
+
+**The key** does not end. To replace it, create a new one, run `app/secrets.sh` with the .p8 file only, try the signing, and then revoke the old key.
+
+**Why a key and not an Apple Account with an app password?** The key can do only what the access "Developer" allows, and you can revoke it alone. An app password belongs to the account of a person and ends each time that person changes their password.
+
+### The key for the tag
 
 The job signs the tag with an SSH key, so that GitHub shows it as "Verified". Each run on `main` tries the key, also when there is nothing to release. To replace it, the owner makes a new key with `ssh-keygen -t ed25519 -N "" -f release-key`, adds `release-key.pub` to the GitHub account as a "Signing Key", puts the content of `release-key` into the secret `RELEASE_SIGNING_KEY` of the environment "release", and deletes both files. The old public key stays on the account, because older tags are signed with it.
+
+### The notes
 
 The notes are for users. They look like this:
 
@@ -163,6 +218,6 @@ v1.2.3: What matters most, in a few words
 Only if this version needs more than the usual commands. Otherwise leave this part out.
 ```
 
-The commands to upgrade and install, and the link to all changes, are added by themselves.
+How to upgrade and install, with the app and with Homebrew, and the link to all changes are added by themselves.
 
 The lettering in the pictures is Inter and JetBrains Mono, both under the SIL Open Font License, turned into outlines.

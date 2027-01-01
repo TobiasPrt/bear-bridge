@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="#2-install">Download</a> &nbsp;&nbsp;
   <a href="#quick-start">Quick&nbsp;start</a> &nbsp;&nbsp;
   <a href="#connect-claude-chatgpt-gemini-or-grok-to-bear">Connect&nbsp;your&nbsp;assistants</a> &nbsp;&nbsp;
   <a href="#security-and-privacy">Security&nbsp;and&nbsp;privacy</a> &nbsp;&nbsp;
@@ -75,9 +76,18 @@ The app and `bear-bridge check` help you with this list.
 
 ### 2. Install
 
-**With the app.** It needs macOS 15 or newer and brings everything with it. Download `Bear-Bridge.dmg` from the [newest release](https://github.com/TobiasPrt/bear-bridge/releases/latest), drag Bear Bridge into Applications and open it. It leads you through the setup, step by step. [More about the app](#the-app)
+#### With the app
 
-**In the Terminal.** It does the same without an app. You need [Homebrew](https://brew.sh):
+**[Download Bear Bridge for Mac](https://github.com/TobiasPrt/bear-bridge/releases/latest/download/Bear-Bridge.dmg)**
+
+1. Open the file and drag Bear Bridge into Applications.
+2. Open Bear Bridge. It leads you through the setup, step by step.
+
+It needs macOS 15 or newer and brings everything with it. The app comes with version 1.0.0, so before that the link does not work. From then on it is signed, and Apple has checked it for malware, so your Mac opens it without a warning. If your Mac does warn you, do not open it, and [tell us](https://github.com/TobiasPrt/bear-bridge/issues/new/choose). [More about the app](#the-app)
+
+#### Or with the Terminal
+
+It does the same without an app. You need [Homebrew](https://brew.sh):
 
 ```sh
 brew tap TobiasPrt/bear-bridge https://github.com/TobiasPrt/bear-bridge

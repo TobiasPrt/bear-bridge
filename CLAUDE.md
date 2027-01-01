@@ -20,4 +20,4 @@ Only when you are asked to. In one pull request:
 2. In CHANGELOG.md, rename "Unreleased" to the version and today's date, and add its link at the end.
 3. Write `docs/releases/vX.Y.Z.md`. CONTRIBUTING.md shows the format under "Releasing".
 
-After the merge, GitHub creates the tag and the release. Never create, move or delete a tag or a release by hand.
+After the merge, GitHub signs the Mac app and creates the tag and the release with it. Never create, move or delete a tag or a release by hand.

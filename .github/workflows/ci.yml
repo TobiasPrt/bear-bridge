@@ -1,17 +1,21 @@
 name: CI
 
+# Run by hand on main, it signs the app and lets Apple check it, but publishes
+# nothing. CONTRIBUTING.md explains it under "Try the signing".
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 # A newer push to a pull request replaces the run before it. On main the run
-# goes on and the newer one waits, so that a release is never cut off.
+# goes on and the newer one waits, so that a release is never cut off. A run by
+# hand has a line of its own, so that it never takes the place of a release.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -40,12 +44,116 @@ jobs:
       - name: Test the front door
         run: node --test worker/*.test.mjs
 
-  # Publishes the version in Formula/bear-bridge.rb when GitHub does not have it
-  # yet. CONTRIBUTING.md explains it under "Releasing". The environment holds the
-  # key that signs the tag, for the main branch only.
+  # Builds the Mac app on every change, as a release does, but signed for no
+  # other Mac. There are no secrets here. When main has a version that GitHub
+  # does not have yet, the next job signs this same app.
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs:
+      sign: ${{ steps.plan.outputs.sign }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test the app
+        run: swift test --package-path app
+      - name: Build the app
+        run: app/build.sh
+      - name: Is there something to release?
+        id: plan
+        if: github.repository == 'TobiasPrt/bear-bridge' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          else
+            go run ./scripts/release --plan >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      # As a tar file, because an artifact forgets which files are programs.
+      - name: Keep the app for the next job
+        if: steps.plan.outputs.sign == 'true'
+        run: tar -cf unsigned.tar -C dist bear-bridge.app
+      - if: steps.plan.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: unsigned.tar
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
+  # Signs the app, lets Apple notarize it and packs the disk image. The
+  # environment gives its secrets to the main branch only. While they are here,
+  # only the scripts in app/ and programs of macOS run. Each step gets only the
+  # secrets that it needs.
+  sign:
+    needs: [test, app]
+    if: needs.app.outputs.sign == 'true' && github.repository == 'TobiasPrt/bear-bridge' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+      - name: Unpack the app
+        run: |
+          mkdir dist
+          tar -xf unsigned.tar -C dist
+          echo "KEYCHAIN=$RUNNER_TEMP/app.keychain-db" >> "$GITHUB_ENV"
+      - name: Get the certificate ready
+        run: app/certificate.sh add
+        env:
+          APP_CERTIFICATE: ${{ secrets.APP_CERTIFICATE }}
+          APP_CERTIFICATE_PASSWORD: ${{ secrets.APP_CERTIFICATE_PASSWORD }}
+      - name: Sign the app
+        run: app/sign.sh dist/bear-bridge.app
+      - name: Let Apple check the app
+        run: app/notarize.sh dist/bear-bridge.app
+        env: &notary
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+      - name: Pack and sign the disk image
+        run: |
+          app/pack.sh dist/bear-bridge.app
+          app/sign.sh dist/Bear-Bridge.dmg
+      - name: Remove the certificate
+        if: always()
+        run: app/certificate.sh remove
+      - name: Let Apple check the disk image
+        run: app/notarize.sh dist/Bear-Bridge.dmg
+        env: *notary
+      - name: Check it as a Mac does
+        run: app/check.sh dist/Bear-Bridge.dmg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: dist/Bear-Bridge.dmg
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
+  # Publishes the version in Formula/bear-bridge.rb, with the app, when GitHub
+  # does not have it yet. CONTRIBUTING.md explains it under "Releasing". It also
+  # runs when there is nothing to sign, but not when signing failed. The
+  # environment holds the key that signs the tag, for the main branch only.
   release:
-    needs: test
-    if: github.repository == 'TobiasPrt/bear-bridge' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, app, sign]
+    if: >-
+      !cancelled() && needs.test.result == 'success' && needs.app.result == 'success' &&
+      (needs.sign.result == 'success' || needs.sign.result == 'skipped' && needs.app.outputs.sign == 'false') &&
+      github.repository == 'TobiasPrt/bear-bridge' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 10
@@ -57,6 +165,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - if: needs.app.outputs.sign == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
       # GitHub shows the tag as verified when the key and the email address
       # belong to the same account.
       - name: Set up signing
@@ -81,7 +193,7 @@ jobs:
           git config user.signingKey "$key"
           git config gpg.ssh.allowedSignersFile "$key.signers"
       - name: Publish a new version
-        run: go run ./scripts/release --publish
+        run: go run ./scripts/release --publish --app Bear-Bridge.dmg
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

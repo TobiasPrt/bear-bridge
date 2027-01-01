@@ -7,8 +7,8 @@
 #   app/build.sh --version 1.2.3    instead of the version in the formula
 #   app/build.sh --no-dmg           only the app
 #
-# The app is signed for this Mac only. To give it to others, sign it again with
-# app/sign.sh, pack it with app/pack.sh and let Apple notarize it.
+# The app is signed for this Mac only. The release job on GitHub signs it again,
+# for everybody, and lets Apple notarize it.
 set -eu
 cd "$(dirname "$0")/.."
 

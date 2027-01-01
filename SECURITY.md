@@ -47,6 +47,8 @@ Notes are read and changed only with Bear's own command line tool. If you want i
 
 ## The Mac app
 
+GitHub builds the app from the public code, signs it, and lets Apple check it before it is published. The key for this is only there. To look yourself, run `spctl --assess --verbose /Applications/bear-bridge.app`. It must say "Notarized Developer ID".
+
 The app shows what the `bear-bridge` program inside it does, and has no rights of its own. It asks GitHub for the number of the newest version when you look at the status. GitHub sees your IP address then, and nothing about your setup. The app replaces nothing by itself. "Report a problem" opens a page on GitHub that is filled in. The app leaves out addresses, names and note text, and nothing is sent until you send it.
 
 ## What it does not protect against
