@@ -79,6 +79,8 @@ Everything is in one pull request. For version 1.2.3:
 
 Never create a tag or a release by hand. If the job fails, run it again: it does only what is missing.
 
+The job signs the tag with an SSH key, so that GitHub shows it as "Verified". Each run on `main` tries the key, also when there is nothing to release. To replace it, the owner makes a new key with `ssh-keygen -t ed25519 -N "" -f release-key`, adds `release-key.pub` to the GitHub account as a "Signing Key", puts the content of `release-key` into the secret `RELEASE_SIGNING_KEY` of the environment "release", and deletes both files. The old public key stays on the account, because older tags are signed with it.
+
 The notes are for users. They look like this:
 
 ```markdown
