@@ -20,6 +20,9 @@ const callTimeout = 30 * time.Second
 // ErrUnavailable means that bearcli did not start or stopped answering.
 var ErrUnavailable = errors.New("Bear is not available on the Mac")
 
+// ErrLocked means that the note is locked, or that Bear did not say.
+var ErrLocked = errors.New("the note is locked")
+
 // Scope is the tag filter that bearcli enforces on every read and write.
 type Scope struct{ Exclude, Only []string }
 
@@ -147,30 +150,43 @@ type Note struct {
 	ID       string   `json:"id"`
 	Title    string   `json:"title"`
 	Location string   `json:"location"` // notes, trash or archive
-	Locked   bool     `json:"locked"`
 	Pins     []string `json:"pins"`
 	Content  string   `json:"-"`
 }
 
 // Get reads a note with its text, by id or by title. It fails for a note that
-// is locked or outside the scope.
+// is locked or outside the scope. It asks without the text first: for a locked
+// note Bear answers that with the lock, and the code of its refusal is unknown.
 func (s *Session) Get(ctx context.Context, id, title string) (Note, error) {
-	args := map[string]any{"includeContent": true}
+	args := map[string]any{}
 	if id != "" {
 		args["id"] = id
 	}
 	if title != "" {
 		args["title"] = title
 	}
-	var out struct {
-		Metadata Note    `json:"metadata"`
-		Content  *string `json:"content"`
+	type answer struct {
+		Metadata struct {
+			Note
+			Locked *bool `json:"locked"`
+		} `json:"metadata"`
+		Content *string `json:"content"`
 	}
-	if err := s.Do(ctx, "get_note", args, &out); err != nil {
-		return Note{}, err
+	var out answer
+	for _, withText := range []bool{false, true} {
+		if withText {
+			args = map[string]any{"id": out.Metadata.ID, "includeContent": true}
+		}
+		out = answer{}
+		if err := s.Do(ctx, "get_note", args, &out); err != nil {
+			return Note{}, err
+		}
+		if out.Metadata.Locked == nil || *out.Metadata.Locked {
+			return Note{}, ErrLocked
+		}
 	}
-	n := out.Metadata
-	if n.ID == "" || n.Locked || out.Content == nil || !slices.Contains([]string{"notes", "trash", "archive"}, n.Location) {
+	n := out.Metadata.Note
+	if n.ID == "" || out.Content == nil || !slices.Contains([]string{"notes", "trash", "archive"}, n.Location) {
 		return Note{}, errors.New("Bear did not return the whole note")
 	}
 	n.Content = *out.Content

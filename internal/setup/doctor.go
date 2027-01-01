@@ -116,11 +116,16 @@ func (e *Env) doctorBear(ctx context.Context, r *report, c config.Config) {
 			e.warn("This Bear offers something new that stays off: %s", strings.Join(unknown, ", "))
 		}
 	}
-	n, err := s.Get(ctx, c.GuideNoteID, "")
+	g, err := bridge.GuideClient(c).Open(ctx)
+	if err != nil {
+		return
+	}
+	defer g.Close()
+	n, err := g.Get(ctx, c.GuideNoteID, "")
 	if err == nil && n.Location != "notes" {
 		err = errors.New("in the trash or archive")
 	} else if err != nil {
-		err = errors.New("not readable for agents")
+		err = errors.New("hidden, locked or gone")
 	}
 	r.check("The Agent guide", err, "restore the note in Bear and remove a tag that hides it, or run bear-bridge setup for a new one")
 	if err == nil && len(n.Content) > 2000 {

@@ -98,6 +98,8 @@ To show agents only some notes, add this to the settings file. It takes effect a
 
 The settings are in `~/Library/Application Support/bear-bridge/config.json`. `exclude_tags` there holds the tags that hide a note.
 
+Agents get the Agent guide even if it has none of the `only_tags`. A tag in `exclude_tags` hides it too. Agents then get a built-in text instead.
+
 ## Undo
 
 Ask the agent: "Show me the history of this note and restore the version from this morning." It uses the tools `note_history` and `restore_version`. A restore can be undone too.

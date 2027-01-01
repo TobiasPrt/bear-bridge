@@ -59,6 +59,15 @@ func client(c config.Config) bear.Client {
 	return bear.Client{Path: c.CLI(), Scope: bear.Scope{Exclude: c.Excluded(), Only: c.OnlyTags}}
 }
 
+// GuideClient returns the client for the guide note. only_tags does not apply to
+// it: the note is named by its id, agents cannot change it, and they get its
+// text anyway. exclude_tags still hides it.
+func GuideClient(c config.Config) bear.Client {
+	b := client(c)
+	b.Scope.Only = nil
+	return b
+}
+
 func key(c config.Config) string {
 	return strings.Join([]string{c.CLI(), strings.Join(c.Excluded(), ","), strings.Join(c.OnlyTags, ","), c.GuideNoteID}, "\x00")
 }
@@ -75,7 +84,7 @@ func (b *Bridge) Guide(ctx context.Context, c config.Config) string {
 	var refused *bear.Refused
 	switch {
 	case err == nil:
-	case errors.As(err, &refused), b.guideKey != key(c):
+	case errors.As(err, &refused), errors.Is(err, bear.ErrLocked), b.guideKey != key(c):
 		text = b.defaultDoc
 	default: // Bear did not answer: the last text is better than none
 		text = b.guide
@@ -88,7 +97,7 @@ func (b *Bridge) readGuide(ctx context.Context, c config.Config) (string, error)
 	if c.GuideNoteID == "" {
 		return b.defaultDoc, nil
 	}
-	s, err := client(c).Open(ctx)
+	s, err := GuideClient(c).Open(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -174,11 +183,15 @@ func errorResult(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
 }
 
-// failed turns an error into an answer. Bear's own refusals are passed on.
+// failed turns an error into an answer. Bear's own refusals are passed on,
+// except those about a lock.
 func failed(note string, err error) outcome {
 	var refused *bear.Refused
 	if errors.As(err, &refused) {
-		return outcome{res: refused.Result, note: note, result: "bear: " + refused.Code}
+		return passed(note, refused.Result)
+	}
+	if errors.Is(err, bear.ErrLocked) {
+		return unseen(note, "refused: locked note")
 	}
 	if errors.Is(err, bear.ErrUnavailable) {
 		return outcome{errorResult("Bear is not available on the Mac right now. Nothing is known to have changed; read the note before you try again."), note, "failed: Bear unavailable"}
@@ -188,7 +201,11 @@ func failed(note string, err error) outcome {
 
 func passed(note string, res *mcp.CallToolResult) outcome {
 	if res.IsError {
-		return outcome{res, note, "bear: " + bear.ErrorCode(res)}
+		code := bear.ErrorCode(res)
+		if lockedCode(code) {
+			return unseen(note, "bear: "+code)
+		}
+		return outcome{res, note, "bear: " + code}
 	}
 	return outcome{res, note, "ok"}
 }
@@ -259,19 +276,6 @@ func (b *Bridge) checked(ctx context.Context, tool string, raw json.RawMessage, 
 	return run(ctx, args)
 }
 
-func (b *Bridge) read(ctx context.Context, c config.Config, tool string, args map[string]any) outcome {
-	s, err := client(c).Open(ctx)
-	if err != nil {
-		return failed("", err)
-	}
-	defer s.Close()
-	res, err := s.Call(ctx, tool, args)
-	if err != nil {
-		return failed("", err)
-	}
-	return passed(noteID(res), res)
-}
-
 // noteID takes the note's id out of an answer, for the log.
 func noteID(res *mcp.CallToolResult) string {
 	m, _ := res.StructuredContent.(map[string]any)
@@ -328,7 +332,7 @@ func (b *Bridge) write(ctx context.Context, c config.Config, who caller, tool st
 	if id == "" {
 		id = noteID(res)
 	}
-	if rules[tool].kind == create && !res.IsError {
+	if rules[tool].kind == create {
 		if o := withholdLocked(id, res); o != nil {
 			return *o
 		}
@@ -345,7 +349,9 @@ func withholdLocked(id string, res *mcp.CallToolResult) *outcome {
 	content, _ := m["content"].(string)
 	var o outcome
 	switch {
-	case locked:
+	case res.IsError && !lockedCode(bear.ErrorCode(res)):
+		return nil
+	case locked, res.IsError:
 		o = refuse(id, "locked note", "A locked note already has this title; nothing was created. Use another title.")
 	case !known && content == "":
 		o = refuse(id, "maybe a locked note", "Bear did not say whether its answer shows a locked note, so the answer is withheld. Use another title.")
@@ -369,23 +375,6 @@ func (b *Bridge) prepare(ctx context.Context, c config.Config, s *bear.Session, 
 	if err := b.history.Save(ctx, n.ID, state(n), tool, who.kind); err != nil {
 		b.log.Error("history", "note", n.ID, "error", "the state before the change could not be saved")
 		o := refuse(n.ID, "no snapshot", "The note's current state could not be saved, so nothing was changed. The owner can run \"bear-bridge doctor\" on the Mac.")
-		return n, &o
-	}
-	return n, nil
-}
-
-// find reads the note that the arguments name. It succeeds only for a note
-// that agents may read: visible in the scope and not locked.
-func find(ctx context.Context, s *bear.Session, args map[string]any) (bear.Note, *outcome) {
-	id, okID := text(args, "id")
-	title, okTitle := text(args, "title")
-	if !okID || !okTitle || (id == "") == (title == "") {
-		o := refuse("", "arguments", "Name the note by either id or title.")
-		return bear.Note{}, &o
-	}
-	n, err := s.Get(ctx, id, title)
-	if err != nil {
-		o := failed("", err)
 		return n, &o
 	}
 	return n, nil

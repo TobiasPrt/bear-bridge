@@ -64,6 +64,7 @@ type fixture struct {
 	config config.Config
 	server *httptest.Server
 	log    *syncBuffer
+	bridge *bridge.Bridge
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -74,6 +75,7 @@ func newFixture(t *testing.T) *fixture {
 	f.config.GuideNoteID = guideID
 	f.save()
 	b := bridge.New(history.Store{Dir: f.dir.History()}, builtIn, slog.New(slog.NewTextHandler(f.log, nil)))
+	f.bridge = b
 	f.server = httptest.NewServer(b.Handler(f.dir, access.NewVerifier(f.access.Client()), "1.2.3"))
 	t.Cleanup(f.server.Close)
 	return f
@@ -219,7 +221,7 @@ func TestHTTPRefusals(t *testing.T) {
 			t.Errorf("%s: status %d, want %d: %s", tt.name, status, tt.status, body)
 		}
 	}
-	if calls := f.bear.Calls(); len(calls) != 1 { // the guide, for the valid one
+	if calls := f.bear.Calls(); len(calls) != 2 { // the guide in two steps, for the valid one
 		t.Errorf("Bear was asked: %v", calls)
 	}
 	if strings.Contains(f.log.String(), "secret") || strings.Contains(f.log.String(), "@") {
@@ -334,6 +336,45 @@ func TestGuideFallsBack(t *testing.T) {
 	}
 	f = newFixture(t)
 	f.bear.Put(beartest.Note{ID: guideID, Content: "# Agent guide\n\nsecret #private"})
+	if got := f.connect(nil).InitializeResult().Instructions; got != builtIn {
+		t.Errorf("hidden guide: %q", got)
+	}
+}
+
+func TestGuideOutsideOnlyTags(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.config.OnlyTags = []string{"agents"}
+	f.save()
+	guide := f.bear.Get(guideID)
+	s := f.connect(nil)
+	if got := s.InitializeResult().Instructions; got != guide.Content {
+		t.Errorf("instructions %q", got)
+	}
+
+	// For every tool the guide stays outside the scope.
+	f.bear.Calls()
+	for tool, args := range map[string]map[string]any{
+		"get_note": {"includeContent": true}, "read_note_content": {}, "note_history": {},
+		"append_to_note": {"content": "x"}, "overwrite_note": {"content": "x", "baseHash": "x"}, "edit_note": {"edits": []any{}},
+		"add_tags": {"tags": []string{"agents"}}, "remove_tags": {"tags": []string{"x"}}, "add_pins": {"targets": []string{"global"}},
+		"remove_pins": {"targets": []string{"global"}}, "trash_note": {}, "archive_note": {}, "restore_note": {},
+		"restore_version": {"version": "abcdef123456"},
+	} {
+		args["id"] = guideID
+		refused(t, s, tool, args, "out_of_scope")
+	}
+	if got := changes(f.bear.Calls()); len(got) != 0 {
+		t.Errorf("changes of the guide reached Bear: %v", got)
+	}
+	if got := f.bear.Get(guideID); got.Content != guide.Content || got.Location != guide.Location {
+		t.Errorf("the guide changed: %+v", got)
+	}
+
+	// exclude_tags still hides it.
+	guide.Content += " #private"
+	f.bear.Put(guide)
+	f.bridge.ForgetGuide()
 	if got := f.connect(nil).InitializeResult().Instructions; got != builtIn {
 		t.Errorf("hidden guide: %q", got)
 	}
@@ -478,8 +519,9 @@ func TestCreateWithTheTitleOfALockedNote(t *testing.T) {
 		note         beartest.Note
 		answer, logs string
 	}{
-		"locked":     {beartest.Note{Locked: true}, "A locked note already has this title; nothing was created.", `note=ABCDEF01 result="refused: locked note"`},
-		"not stated": {beartest.Note{Vague: true}, "the answer is withheld", `note=ABCDEF01 result="refused: maybe a locked note"`},
+		"locked":          {beartest.Note{Locked: true}, "A locked note already has this title; nothing was created.", `note=ABCDEF01 result="refused: locked note"`},
+		"refused by Bear": {beartest.Note{Locked: true, Vague: true}, "A locked note already has this title; nothing was created.", `note=- result="refused: locked note"`},
+		"not stated":      {beartest.Note{Vague: true}, "the answer is withheld", `note=ABCDEF01 result="refused: maybe a locked note"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

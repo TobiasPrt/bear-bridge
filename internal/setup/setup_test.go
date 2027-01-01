@@ -360,6 +360,40 @@ func TestSetupTwiceChangesNothing(t *testing.T) {
 	}
 }
 
+func TestGuideOutsideOnlyTags(t *testing.T) {
+	f := newFixture(t)
+	f.setup("", host, email, "", cftest.Token)
+	c, notes := f.config(), len(f.bear.Notes())
+	c.OnlyTags = []string{"agents"}
+	if err := f.env.Dir.Save(c); err != nil {
+		t.Fatal(err)
+	}
+
+	f.setup("", "", "", cftest.Token)
+	f.shows(`Note "Agent guide" is there`)
+	if got := f.config(); got.GuideNoteID != c.GuideNoteID || !slices.Equal(got.OnlyTags, c.OnlyTags) {
+		t.Errorf("config: %+v", got)
+	}
+	if got := len(f.bear.Notes()); got != notes {
+		t.Errorf("%d notes, want %d", got, notes)
+	}
+	f.out.Reset()
+	if err := f.env.Doctor(t.Context(), false); err != nil {
+		t.Errorf("doctor: %v\n%s", err, f.out)
+	}
+	f.shows("✓ The Agent guide")
+
+	// exclude_tags still hides it.
+	guide := f.bear.Get(c.GuideNoteID)
+	guide.Content += " #private"
+	f.bear.Put(guide)
+	f.out.Reset()
+	if err := f.env.Doctor(t.Context(), false); !errors.Is(err, ErrProblems) {
+		t.Errorf("doctor with a hidden guide: %v", err)
+	}
+	f.shows("✗ The Agent guide")
+}
+
 func mustJSON(v any) string { data, _ := json.Marshal(v); return string(data) }
 
 func TestSetupRepairs(t *testing.T) {

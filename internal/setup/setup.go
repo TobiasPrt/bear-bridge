@@ -374,7 +374,7 @@ func (e *Env) install(ctx context.Context, c *config.Config, cloudflared string)
 // ensureGuide creates the guide note, unless the one in the config is still
 // readable. It never takes over another note with the same title.
 func (e *Env) ensureGuide(ctx context.Context, c *config.Config) (made bool, err error) {
-	s, err := e.bear(*c).Open(ctx)
+	s, err := bridge.GuideClient(*c).Open(ctx)
 	if err != nil {
 		return false, err
 	}

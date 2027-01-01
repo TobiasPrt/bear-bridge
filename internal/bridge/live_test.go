@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -336,4 +338,107 @@ func TestLiveRestoreAcrossPlaces(t *testing.T) {
 			t.Errorf("%s: the refused restore changed the note: %+v, before %+v", place, now, before)
 		}
 	}
+}
+
+// TestLiveReads compares the bridge with Bear itself: for notes that are not
+// locked, every read tool must answer the same. bearcli cannot lock a note, so
+// a locked one is tested with the fake only.
+func TestLiveReads(t *testing.T) {
+	l := newLive(t)
+	// Bear names a pin inside a tag only when only_tags has this very tag.
+	l.config.OnlyTags = append(l.config.OnlyTags, "bridge-test/read")
+	l.save()
+	s := l.connect(nil)
+	title := "bridge-test read " + l.run
+	n := l.make("# " + title + "\n#bridge-test/read\n\nbody\n\n## Part\n\n- [x] done\n- [ ] open")
+	for _, k := range []string{"a", "b"} {
+		l.make("# bridge-test other " + k + " " + l.run + "\n#bridge-test/read\n\nbody")
+	}
+	l.make("# bridge-test twin " + l.run + "\n#bridge-test\n")
+	l.make("# bridge-test twin " + l.run + "\n#bridge-test\n")
+
+	same := func(tool string, args map[string]any) {
+		t.Helper()
+		want, err := l.owner.Call(t.Context(), tool, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := l.do(s, tool, args)
+		if got.isError || want.IsError {
+			t.Errorf("%s %v: refused", tool, args)
+			return
+		}
+		plain := func(v any) map[string]any {
+			data, _ := json.Marshal(v)
+			var m map[string]any
+			_ = json.Unmarshal(data, &m)
+			delete(m, "scope") // the owner's side hides nothing
+			return m
+		}
+		if g, w := plain(got.data), plain(want.StructuredContent); !reflect.DeepEqual(g, w) {
+			t.Errorf("%s %v:\n got %v\nwant %v", tool, args, g, w)
+		}
+	}
+	for tool, more := range map[string]map[string]any{
+		"get_note": {"includeContent": true}, "read_note_content": {}, "read_note_outline": {}, "search_in_note": {"string": "body"},
+		"list_tags": {}, "list_pins": {}, "list_attachments": {},
+	} {
+		for _, who := range []map[string]any{{"id": n.ID}, {"title": strings.ToUpper(title)}} {
+			maps.Copy(who, more)
+			same(tool, who)
+		}
+	}
+	same("get_note", map[string]any{"id": n.ID})
+	same("read_note_content", map[string]any{"id": n.ID, "offset": 2, "limit": 5})
+
+	// Tags and pins of all notes, also of those in the archive and the trash, as
+	// Bear names them with the same scope.
+	for place, tag := range map[string]string{"archive_note": "away/deep", "trash_note": "gone/deep"} {
+		away := l.make("# bridge-test " + place + " " + l.run + "\n#bridge-test/read/" + l.run + "/" + tag)
+		if err := l.owner.Do(t.Context(), place, map[string]any{"id": away.ID}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.owner.Do(t.Context(), "add_pins", map[string]any{"id": n.ID, "targets": []string{"global", "bridge-test", "bridge-test/read"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	owner := l.owner
+	scoped, err := (bear.Client{Path: config.DefaultBearCLI, Scope: bear.Scope{Exclude: l.config.Excluded(), Only: l.config.OnlyTags}}).Open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scoped.Close()
+	l.owner = scoped
+	same("list_tags", map[string]any{})
+	same("list_pins", map[string]any{})
+	l.owner = owner
+	for tool, names := range map[string][]string{
+		"list_tags": {"bridge-test", "bridge-test/read", "bridge-test/read/" + l.run + "/away", "bridge-test/read/" + l.run + "/gone/deep"},
+		"list_pins": {"global", "#bridge-test", "#bridge-test/read"},
+	} {
+		list, _ := l.ok(s, tool, map[string]any{}).data[strings.TrimPrefix(tool, "list_")].([]any)
+		for _, name := range names {
+			if !slices.Contains(list, any(name)) {
+				t.Errorf("%s lacks %s: %v", tool, name, list)
+			}
+		}
+	}
+	for _, content := range []bool{false, true} {
+		for _, page := range []map[string]any{{}, {"limit": 0}, {"limit": 2}, {"limit": 1, "offset": 2}, {"offset": 99}, {"sort": "title:desc"}, {"location": "archive"}} {
+			page["includeContent"] = content
+			page["tag"] = "bridge-test/read"
+			same("list_notes", page)
+			delete(page, "tag")
+			page["query"] = "#bridge-test/read body"
+			same("search_notes", page)
+		}
+	}
+	if a := l.ok(s, "search_notes", map[string]any{"query": "@locked"}); fmt.Sprint(a.data["total"]) != "0" {
+		t.Errorf("@locked: %s", a.text)
+	}
+	l.no(s, "get_note", map[string]any{"title": "bridge-test twin " + l.run}, "title_ambiguous")
+	l.no(s, "get_note", map[string]any{"id": "00000000-0000-4000-8000-000000000000"}, "note_not_found")
+	l.no(s, "search_notes", map[string]any{"query": ""}, "Query is required")
+	l.no(s, "list_notes", map[string]any{"sort": "bogus"}, "invalid sort field")
+	l.say("\n== The log of this run\n%s", l.log)
 }
