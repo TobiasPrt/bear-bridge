@@ -33,6 +33,15 @@ func (r *report) check(what string, err error, fix string) bool {
 	return false
 }
 
+// checkJob is check for a job that listens on a port. When another program has
+// the port, a restart does not help, but setup picks a new one.
+func (r *report) checkJob(ctx context.Context, what, label, addr string, err error, fix string) {
+	if taken := r.e.taken(ctx, label, addr); taken != nil {
+		err, fix = taken, "run: bear-bridge setup (it picks a free port)"
+	}
+	r.check(what, err, fix)
+}
+
 // Doctor checks the whole chain. With atCloudflare it also compares the
 // settings there, which needs an API token. It changes nothing.
 func (e *Env) Doctor(ctx context.Context, atCloudflare bool) error {
@@ -53,9 +62,9 @@ func (e *Env) Doctor(ctx context.Context, atCloudflare bool) error {
 		}
 		r.check("Background job: "+a.what, err, "run: bear-bridge setup")
 	}
-	r.check("The bridge answers on this Mac and refuses strangers", e.probeLocal(ctx, c),
+	r.checkJob(ctx, "The bridge answers on this Mac and refuses strangers", serverLabel, c.Listen, e.probeLocal(ctx, c),
 		"run: bear-bridge restart; if that does not help, look into "+e.Dir.Logs())
-	r.check("The tunnel is connected", e.probe(ctx, "http://"+c.TunnelMetrics+"/ready", "not connected"),
+	r.checkJob(ctx, "The tunnel is connected", tunnelLabel, c.TunnelMetrics, e.probe(ctx, "http://"+c.TunnelMetrics+"/ready", "not connected"),
 		"check the internet connection, then run: bear-bridge restart; its log is in "+e.Dir.Logs())
 	r.check("Cloudflare's signing keys can be read", e.probe(ctx, c.TeamDomain+"/cdn-cgi/access/certs", "no answer"),
 		"check the internet connection; if the team name was changed at Cloudflare, run: bear-bridge setup")

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -43,16 +44,20 @@ type fixture struct {
 	loaded  map[string]bool
 	noBear  bool // Bear is not running
 	opened  []string
-	running string // version of the running bridge
+	running string            // version of the running bridge
+	foreign map[string]bool   // addresses that another program holds
+	ports   map[string]string // the address that each job was started with
 }
 
 func newFixture(t *testing.T) *fixture {
-	f := &fixture{t: t, api: cftest.New(t), bear: beartest.New(t), out: &bytes.Buffer{}, loaded: map[string]bool{}, running: "1.2.3"}
+	f := &fixture{t: t, api: cftest.New(t), bear: beartest.New(t), out: &bytes.Buffer{}, loaded: map[string]bool{}, running: "1.2.3",
+		foreign: map[string]bool{}, ports: map[string]string{}}
 	f.env = &Env{
 		Dir: config.Dir(filepath.Join(t.TempDir(), "Application Support")), Version: "1.2.3", Guide: "# Agent guide\n\nTemplate.",
 		Out: f.out, OpenURL: func(u string) error { f.opened = append(f.opened, u); return nil },
 		API: f.api.URL, HTTP: &http.Client{Transport: f, CheckRedirect: noRedirect},
 		Run: f.run, Look: func(string) (string, error) { return "/opt/homebrew/bin/cloudflared", nil },
+		InUse: func(addr string) bool { return f.holder(addr) != "" },
 		Sleep: func(time.Duration) {}, AgentsDir: filepath.Join(t.TempDir(), "LaunchAgents"), UID: 501,
 		Bridge: "/opt/homebrew/opt/bear-bridge/bin/bear-bridge",
 	}
@@ -69,6 +74,25 @@ func readSecretLine(in *bufio.Reader) (string, error) {
 	return strings.TrimSpace(line), err
 }
 
+// holder names who listens on an address. A job that finds its port taken
+// stays loaded but does not listen.
+func (f *fixture) holder(addr string) string {
+	if f.foreign[addr] {
+		return "another program"
+	}
+	for _, label := range []string{serverLabel, tunnelLabel} {
+		if f.loaded[label] && f.ports[label] == addr {
+			return label
+		}
+	}
+	return ""
+}
+
+var (
+	jobPIDs    = map[string]string{serverLabel: "101", tunnelLabel: "102"}
+	metricsArg = regexp.MustCompile(`<string>--metrics</string>\s*<string>(.*)</string>`)
+)
+
 func (f *fixture) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	line := strings.Join(append([]string{filepath.Base(name)}, args...), " ")
 	f.ran = append(f.ran, line)
@@ -79,11 +103,26 @@ func (f *fixture) run(_ context.Context, name string, args ...string) ([]byte, e
 	case strings.HasPrefix(line, "open -g"):
 		f.noBear = false
 	case strings.HasPrefix(line, "launchctl bootstrap"):
-		f.loaded[strings.TrimSuffix(filepath.Base(args[2]), ".plist")] = true
+		label := strings.TrimSuffix(filepath.Base(args[2]), ".plist")
+		f.loaded[label] = true
+		switch label {
+		case serverLabel:
+			f.ports[label] = f.config().Listen
+		case tunnelLabel:
+			plist, _ := os.ReadFile(args[2])
+			f.ports[label] = string(metricsArg.FindSubmatch(plist)[1])
+		}
 	case strings.HasPrefix(line, "launchctl bootout"):
 		delete(f.loaded, filepath.Base(args[1]))
 	case strings.HasPrefix(line, "launchctl print"):
-		if !f.loaded[filepath.Base(args[1])] {
+		label := filepath.Base(args[1])
+		if !f.loaded[label] {
+			return nil, failed
+		}
+		return []byte("state = running\n\tpid = " + jobPIDs[label] + "\n"), nil
+	case strings.HasPrefix(line, "lsof"):
+		label := f.holder("127.0.0.1" + strings.TrimPrefix(args[4], "-iTCP"))
+		if label == "" || jobPIDs[label] != args[3] {
 			return nil, failed
 		}
 	}
@@ -99,16 +138,14 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	answer := func(status int) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
 	}
+	switch f.holder(r.URL.Host) {
+	case serverLabel:
+		h.Set(bridge.VersionHeader, f.running)
+		return answer(401)
+	case tunnelLabel, "another program":
+		return answer(200)
+	}
 	switch r.URL.Host {
-	case config.DefaultListen:
-		if f.loaded["bear-bridge.server"] {
-			h.Set(bridge.VersionHeader, f.running)
-			return answer(401)
-		}
-	case config.DefaultMetrics:
-		if f.loaded["bear-bridge.tunnel"] {
-			return answer(200)
-		}
 	case cftest.Team:
 		return answer(200)
 	case host:

@@ -78,6 +78,10 @@ func (e *Env) Setup(ctx context.Context) error {
 		return err
 	}
 
+	if err := e.pickPorts(ctx, &c); err != nil {
+		return err
+	}
+
 	e.say("")
 	e.say("Step 2 of 5: your choices")
 	if err := e.questions(&c); err != nil {
@@ -105,7 +109,10 @@ func (e *Env) Setup(ctx context.Context) error {
 	works := e.tryOut(ctx, c)
 
 	e.say("")
-	if !works {
+	if err := errors.Join(e.taken(ctx, serverLabel, c.Listen), e.taken(ctx, tunnelLabel, c.TunnelMetrics)); err != nil {
+		e.say("Everything is installed, but another program took a port of bear-bridge meanwhile.")
+		e.say("Run this again, it picks a free port: bear-bridge setup")
+	} else if !works {
 		e.say("Everything is installed, but the address does not answer as expected yet.")
 		e.say("Wait two minutes and run: bear-bridge doctor")
 	} else {
