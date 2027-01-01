@@ -142,9 +142,10 @@ func (b *Bridge) guardRequests(who caller) mcp.Middleware {
 	}
 }
 
-// Serve answers on the configured loopback address until ctx ends.
-func (b *Bridge) Serve(ctx context.Context, dir config.Dir, version string) error {
-	return b.serve(ctx, dir, access.NewVerifier(&http.Client{Timeout: 10 * time.Second}), version)
+// Serve answers on the configured loopback address until ctx ends. client
+// fetches the signing keys of Cloudflare Access.
+func (b *Bridge) Serve(ctx context.Context, dir config.Dir, client *http.Client, version string) error {
+	return b.serve(ctx, dir, access.NewVerifier(client), version)
 }
 
 func (b *Bridge) serve(ctx context.Context, dir config.Dir, v *access.Verifier, version string) error {
@@ -152,9 +153,15 @@ func (b *Bridge) serve(ctx context.Context, dir config.Dir, v *access.Verifier, 
 	if err != nil {
 		return err
 	}
-	b.history.Unlock()
 	if err := b.history.Init(ctx); err != nil {
 		return errors.New("the history folder cannot be used: " + err.Error())
+	}
+	// Changes can be saved without the old versions, so a problem here stops
+	// nothing. The next start tries again, and doctor tells.
+	if n, err := b.history.Import(ctx); err != nil {
+		b.log.Error("history", "error", "older versions are not all copied: "+err.Error(), "copied", n)
+	} else if n > 0 {
+		b.log.Info("history", "copied", n)
 	}
 	listener, err := net.Listen("tcp", c.Listen)
 	if err != nil {

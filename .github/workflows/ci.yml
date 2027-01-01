@@ -37,6 +37,8 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test -race ./...
+      - name: Test the front door
+        run: node --test worker/*.test.mjs
 
   # Publishes the version in Formula/bear-bridge.rb when GitHub does not have it
   # yet. CONTRIBUTING.md explains it under "Releasing". The environment holds the

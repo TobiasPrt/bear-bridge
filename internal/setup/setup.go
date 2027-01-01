@@ -2,13 +2,14 @@ package setup
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/mail"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,7 +18,6 @@ import (
 	"github.com/TobiasPrt/bear-bridge/internal/bridge"
 	"github.com/TobiasPrt/bear-bridge/internal/cloudflare"
 	"github.com/TobiasPrt/bear-bridge/internal/config"
-	"github.com/TobiasPrt/bear-bridge/internal/history"
 )
 
 // How long a sign-in can last. The README says the same.
@@ -26,14 +26,19 @@ const (
 	MaxSessionDays     = 365
 )
 
-// SetupPermissions is what the API token of setup needs. The README lists the
-// same.
+// SetupPermissions is what the API token of setup and remove needs. The README
+// lists the same.
 var SetupPermissions = []string{
+	"Account · Workers Scripts · Edit",
+	"Account · Connectivity Directory · Admin",
 	"Account · Cloudflare Tunnel · Edit",
 	"Account · Access: Apps and Policies · Edit",
 	"Account · Access: Organizations, Identity Providers, and Groups · Edit",
+	"Account · Access: Service Tokens · Edit",
+	"Account · Account Settings · Read",
 	"Zone · Zone · Read",
 	"Zone · DNS · Edit",
+	"Zone · Workers Routes · Edit",
 	"Zone · Transform Rules · Edit",
 }
 
@@ -41,24 +46,44 @@ var SetupPermissions = []string{
 func doctorPermissions() []string {
 	var list []string
 	for _, p := range SetupPermissions {
-		list = append(list, strings.Replace(p, "· Edit", "· Read", 1))
+		p = strings.Replace(p, "· Edit", "· Read", 1)
+		list = append(list, strings.Replace(p, "· Admin", "· Read", 1))
 	}
 	return list
+}
+
+// ErrMovedBack means that an address from before version 1.0 could not be moved
+// behind the front door, and works as before.
+var ErrMovedBack = errors.New("the new way to this Mac did not work, so your address works as before")
+
+// settingsVersion names what this version sets at Cloudflare beyond the
+// owner's choices.
+func (e *Env) settingsVersion() string {
+	sum := sha256.Sum256([]byte(e.Worker + strings.Join(cloudflare.RedirectURIs, "\n")))
+	return hex.EncodeToString(sum[:6])
 }
 
 // Setup installs the bridge. It can run again at any time: it keeps what is
 // right and repairs the rest.
 func (e *Env) Setup(ctx context.Context) error {
-	c, err := e.Dir.Read()
-	again := c.Host != ""
+	defer e.Close()
+	before, err := e.Dir.Read()
+	again := before.Host != ""
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	c := before
 	if c.Listen == "" {
 		c.Listen = config.DefaultListen
+		if e.Instance.Listen != "" {
+			c.Listen = e.Instance.Listen
+		}
 	}
 	if c.TunnelMetrics == "" {
 		c.TunnelMetrics = config.DefaultMetrics
+		if e.Instance.Metrics != "" {
+			c.TunnelMetrics = e.Instance.Metrics
+		}
 	}
 	if c.ExcludeTags == nil {
 		c.ExcludeTags = &[]string{config.PrivateTag}
@@ -67,45 +92,56 @@ func (e *Env) Setup(ctx context.Context) error {
 		return err
 	}
 
-	e.UI.Title("bear-bridge", e.Version, "Put your Bear notes online for your agents, behind a login.")
+	e.start("setup", "Put your Bear notes online for your agents, behind a login.", object{"again": again})
 	if again {
 		e.UI.Text("There is a setup on this Mac already. Press Enter to keep a value.")
 	}
 
-	e.UI.Step(1, 5, "This Mac")
+	e.step(1, 5, "mac", "This Mac")
 	cloudflared, err := e.checkMac(ctx, c, again)
 	if err != nil {
 		return err
 	}
-
 	if err := e.pickPorts(ctx, &c); err != nil {
 		return err
 	}
 
-	e.UI.Step(2, 5, "Your choices")
-	if err := e.questions(&c); err != nil {
-		return err
-	}
-
-	e.UI.Step(3, 5, "Cloudflare")
-	cf, err := e.apiToken("bear-bridge setup", SetupPermissions)
+	e.step(2, 5, "cloudflare", "Cloudflare")
+	cf, err := e.connect(ctx, "bear-bridge setup", SetupPermissions)
 	if err != nil {
 		return err
 	}
-	if err := e.cloudflare(ctx, cf, &c); err != nil {
+	account, email, err := e.account(ctx, cf, before.Cloudflare.AccountID)
+	if err != nil {
+		return err
+	}
+	c.Cloudflare.AccountID = account.ID
+	if c.TeamDomain, err = e.zeroTrust(ctx, cf, account.ID); err != nil {
 		return err
 	}
 
-	e.UI.Step(4, 5, "Install on this Mac")
-	if err := e.install(ctx, &c, cloudflared); err != nil {
+	e.step(3, 5, "choices", "Your choices")
+	fresh, err := e.choices(ctx, cf, &c, before, email)
+	if err != nil {
 		return err
 	}
 
-	e.UI.Step(5, 5, "Try it")
-	works := e.tryOut(ctx, c)
+	e.step(4, 5, "install", "Set up")
+	job := &installation{e: e, cf: cf, c: &c, before: before, cloudflared: cloudflared}
+	if err := job.run(ctx); err != nil {
+		return err
+	}
+
+	e.step(5, 5, "test", "Try it")
+	works, err := job.try(ctx, fresh)
+	if err != nil {
+		return err
+	}
+	e.Close()
 
 	e.UI.Gap()
-	if err := errors.Join(e.taken(ctx, serverLabel, c.Listen), e.taken(ctx, tunnelLabel, c.TunnelMetrics)); err != nil {
+	if err := errors.Join(e.taken(ctx, serverJob, c.Listen), e.taken(ctx, tunnelJob, c.TunnelMetrics)); err != nil {
+		works = false
 		e.UI.Strong("Everything is installed, but another program took a port of bear-bridge meanwhile.")
 		e.UI.Text("Run this again, it picks a free port: bear-bridge setup")
 	} else if !works {
@@ -123,8 +159,10 @@ func (e *Env) Setup(ctx context.Context) error {
 	e.UI.Copy("Unattended bots", "bear-bridge token add")
 	e.UI.Section("Next")
 	e.UI.Text("Edit the note \"Agent guide\" in Bear. Every agent gets its text.")
-	e.UI.Text("You can delete the Cloudflare API token now.")
-	e.UI.End()
+	if !e.signedIn {
+		e.UI.Text("You can delete the Cloudflare API token now.")
+	}
+	e.finish(object{"address": address(c), "works": works})
 	return nil
 }
 
@@ -136,15 +174,16 @@ func (e *Env) checkMac(ctx context.Context, c config.Config, again bool) (cloudf
 		if _, err := os.Stat(c.CLI()); err == nil {
 			break
 		}
-		e.UI.Warn("Bear is not installed on this Mac (version 3.0.8 or newer is needed).")
-		e.open("https://apps.apple.com/app/bear-markdown-notes/id1091189122")
-		if err := e.pause("Install Bear and open it once."); err != nil {
+		e.warn("bear_installed", "Bear is not installed on this Mac (version 3.0.8 or newer is needed).")
+		e.open("bear_installed", appStore)
+		if err := e.pause(ctx, "bear_installed", "Install Bear and open it once."); err != nil {
 			return "", err
 		}
 	}
+	e.tell("bear_installed", stateDone, "Bear is installed", nil)
 	if !again {
 		e.UI.Text("Check in Bear's settings: Bear Pro is active, iCloud sync is on, and the app lock is off.")
-		if err := e.pause("Without these, agents see old notes or none."); err != nil {
+		if err := e.pause(ctx, "bear_settings", "Without these, agents see old notes or none."); err != nil {
 			return "", err
 		}
 	}
@@ -152,26 +191,25 @@ func (e *Env) checkMac(ctx context.Context, c config.Config, again bool) (cloudf
 		return "", err
 	}
 	for {
-		err := e.waiting("Read from Bear", func() error { return e.readBear(ctx, c) })
+		err := e.waiting("bear_readable", "Read from Bear", func() error { return e.readBear(ctx, c) })
 		if err == nil {
 			break
 		}
-		e.UI.Warn("Bear does not let its notes be read: %s", err)
-		if err := e.pause("Open Bear, switch its app lock off and update it."); err != nil {
+		e.warn("bear_readable", "Bear does not let its notes be read: %s", err)
+		if err := e.pause(ctx, "bear_readable", "Open Bear, switch its app lock off and update it."); err != nil {
 			return "", err
 		}
 	}
-	e.UI.Done("Bear is running and can be read")
+	e.done("bear_readable", "Bear is running and can be read")
+	e.checkAwake(ctx)
 	if cloudflared, err = e.Look("cloudflared"); err != nil {
 		return "", errors.New("cloudflared is not installed, run: brew install cloudflared")
 	}
-	e.UI.Done("cloudflared is installed")
-	if _, err := e.Run(ctx, "git", "--version"); err != nil {
-		return "", errors.New("git is not installed, run: xcode-select --install")
-	}
-	e.UI.Done("git is installed")
+	e.done("cloudflared", "cloudflared is installed")
 	return cloudflared, nil
 }
+
+const appStore = "https://apps.apple.com/app/bear-markdown-notes/id1091189122"
 
 // readBear asks for a number of notes only, never for their text.
 func (e *Env) readBear(ctx context.Context, c config.Config) error {
@@ -190,199 +228,86 @@ func (e *Env) readBear(ctx context.Context, c config.Config) error {
 	return s.Do(ctx, "list_notes", map[string]any{"limit": 0}, nil)
 }
 
-var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
-
-func (e *Env) questions(c *config.Config) error {
-	host, err := e.askUntil("Address for your notes, on a domain you have at Cloudflare (such as bear.example.com)", c.Host, func(s string) error {
-		s = strings.ToLower(s)
-		if !hostName.MatchString(s) || strings.Count(s, ".") < 2 {
-			return errors.New("Enter a name below your domain, without https://, such as bear.example.com")
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	c.Host = strings.ToLower(host)
-
-	preset := ""
-	if len(c.AllowedEmails) > 0 {
-		preset = c.AllowedEmails[0]
-	}
-	email, err := e.askUntil("Your email address. Only it may sign in, with a code sent to it", preset, func(s string) error {
-		if a, err := mail.ParseAddress(s); err != nil || a.Address != s {
-			return errors.New("That is not an email address")
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	c.AllowedEmails = []string{email}
-
-	if c.SessionDays == 0 {
-		c.SessionDays = DefaultSessionDays
-	}
-	days, err := e.askUntil("Days until you have to sign in again (such as 30 or 180)", strconv.Itoa(c.SessionDays), func(s string) error {
-		if n, err := strconv.Atoi(s); err != nil || n < 1 || n > MaxSessionDays {
-			return fmt.Errorf("Enter a number from 1 to %d", MaxSessionDays)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	c.SessionDays, _ = strconv.Atoi(days)
-	return nil
-}
-
-// cloudflare creates everything at Cloudflare. The login comes before the DNS
-// record, so that the address is never reachable without it.
-func (e *Env) cloudflare(ctx context.Context, cf *cloudflare.Client, c *config.Config) error {
-	stop := e.UI.Wait("Find the domain")
-	zone, err := cf.FindZone(ctx, c.Host)
-	stop()
-	if errors.Is(err, cloudflare.ErrNoZone) {
-		return fmt.Errorf("%w: add the domain to Cloudflare first, or let the token cover it", err)
-	}
-	if err != nil {
-		return explain("Domain", err)
-	}
-	if c.Host == zone.Name || strings.Count(strings.TrimSuffix(c.Host, "."+zone.Name), ".") > 0 {
-		return fmt.Errorf("the address must be exactly one level below %s: Cloudflare's free certificate covers only that", zone.Name)
-	}
-	if c.Cloudflare.ZoneID != zone.ID {
-		c.Cloudflare = config.Cloudflare{}
-	}
-	c.Cloudflare.AccountID, c.Cloudflare.ZoneID = zone.AccountID, zone.ID
-	account := zone.AccountID
-	e.UI.Done("Domain %s found", zone.Name)
-
+// zeroTrust waits until the account has a login service.
+func (e *Env) zeroTrust(ctx context.Context, cf *cloudflare.Client, account string) (team string, err error) {
 	for {
-		stop := e.UI.Wait("Look for Zero Trust")
-		c.TeamDomain, err = cf.TeamDomain(ctx, account)
-		stop()
+		err = e.waiting("zero_trust", "Look for Zero Trust", func() error { team, err = cf.TeamDomain(ctx, account); return err })
 		if !errors.Is(err, cloudflare.ErrNoOrganization) {
 			break
 		}
-		e.UI.Warn("Zero Trust is not switched on for this Cloudflare account. The free plan is enough.")
-		e.open("https://one.dash.cloudflare.com/")
-		if err := e.pause("Choose a team name and the Free plan there."); err != nil {
-			return err
+		e.warn("zero_trust", "Zero Trust is not switched on for this Cloudflare account. The free plan is enough.")
+		e.open("zero_trust", "https://one.dash.cloudflare.com/")
+		if err := e.pause(ctx, "zero_trust", "Choose a team name and the Free plan there. Cloudflare asks for a payment card, but charges nothing."); err != nil {
+			return "", err
 		}
 	}
 	if err != nil {
-		return explain("Zero Trust", err)
+		return "", e.explain("Zero Trust", err)
 	}
-	e.UI.Done("Zero Trust is on")
+	e.done("zero_trust", "Zero Trust is on, so the login can be set up")
+	return team, nil
+}
 
-	// step runs one Ensure function and says what it did. When something else
-	// uses the address, the owner decides: bear-bridge never replaces it.
-	step := func(what string, run func() error) error {
-		for {
-			before := cf.Changes
-			err := e.waiting(what, run)
-			var conflict *cloudflare.Conflict
-			if errors.As(err, &conflict) {
-				e.UI.Warn("%s %s. bear-bridge did not create it and leaves it alone.", upper(conflict.What), "already uses "+c.Host)
-				if err := e.pause("Delete it in the Cloudflare dashboard, or stop with Ctrl-C and choose another address."); err != nil {
-					return err
-				}
-				continue
-			}
-			if err != nil {
-				return explain(what, err)
-			}
-			if cf.Changes > before {
-				e.UI.Done("%s: set up", what)
-			} else {
-				e.UI.Done("%s: already right", what)
-			}
-			return nil
-		}
+// choices asks for the address, the email address and the days. fresh says
+// that the account got its name below workers.dev just now.
+func (e *Env) choices(ctx context.Context, cf *cloudflare.Client, c *config.Config, before config.Config, email string) (fresh bool, err error) {
+	if c.SessionDays == 0 {
+		c.SessionDays = DefaultSessionDays
 	}
-
-	var pin, tunnel string
-	var others []string
-	steps := []struct {
-		what string
-		run  func() error
-	}{
-		{"Login with a one-time code", func() (err error) { pin, err = cf.EnsureOneTimePIN(ctx, account); return }},
-		{"Access application with sign-in for agents", func() (err error) {
-			c.Cloudflare.AppID, c.Audience, err = cf.EnsureApp(ctx, account, c.Host, c.Cloudflare.AppID, pin, c.SessionDays)
-			return
-		}},
-		{"Only your email address may sign in", func() (err error) {
-			others, err = cf.EnsureOwner(ctx, account, c.Cloudflare.AppID, c.AllowedEmails[0])
-			return
-		}},
-		{"Tunnel to this Mac", func() (err error) {
-			tunnel, err = cf.EnsureTunnel(ctx, account, c.Host, c.Cloudflare.TunnelID, "http://"+c.Listen)
-			return
-		}},
-		{"Address kept out of search engines", func() error { return cf.EnsureNoIndex(ctx, zone.ID, c.Host) }},
-		{"DNS record", func() error { return cf.EnsureDNS(ctx, zone.ID, c.Host, tunnel) }},
+	if len(c.AllowedEmails) > 0 {
+		email = c.AllowedEmails[0]
 	}
-	for _, s := range steps {
-		if err := step(s.what, s.run); err != nil {
+	questions := []func() error{
+		func() error {
+			made, err := e.chooseAddress(ctx, cf, c, before)
+			fresh = fresh || made
 			return err
+		},
+		func() error {
+			answer, err := e.ask(ctx, question{
+				ID: "email", Kind: kindText, Text: "Your email address. Only it may sign in, with a code sent to it", Preset: email, Back: true,
+				Check: func(s string) error {
+					if a, err := mail.ParseAddress(s); err != nil || a.Address != s {
+						return errors.New("That is not an email address")
+					}
+					return nil
+				},
+			})
+			if err == nil {
+				email, c.AllowedEmails = answer, []string{answer}
+			}
+			return err
+		},
+		func() error {
+			answer, err := e.ask(ctx, question{
+				ID: "session_days", Kind: kindText, Text: "Days until you have to sign in again (such as 30 or 180)", Preset: strconv.Itoa(c.SessionDays), Back: true,
+				Check: func(s string) error {
+					if n, err := strconv.Atoi(s); err != nil || n < 1 || n > MaxSessionDays {
+						return fmt.Errorf("Enter a number from 1 to %d", MaxSessionDays)
+					}
+					return nil
+				},
+			})
+			if err == nil {
+				c.SessionDays, _ = strconv.Atoi(answer)
+			}
+			return err
+		},
+	}
+	for i := 0; i < len(questions); {
+		switch err := questions[i](); {
+		case errors.Is(err, errBack):
+			i = max(i-1, 0)
+		case err != nil:
+			return fresh, err
+		default:
+			i++
 		}
 	}
-	c.Cloudflare.TunnelID = tunnel
-	for _, p := range others {
-		e.UI.Warn("The Access policy %q is not from bear-bridge. It may let others in; check it in the dashboard.", p)
-	}
-	for _, t := range c.ServiceTokens {
-		if err := cf.EnsureToken(ctx, account, c.Cloudflare.AppID, t.Name, t.ID); err != nil {
-			e.UI.Warn("The token %q could not be checked. If its bot is refused, run: bear-bridge token remove %s, then add it again.", t.Name, t.Name)
-		}
-	}
-
-	stop = e.UI.Wait("Get the key of the tunnel")
-	key, err := cf.TunnelToken(ctx, account, tunnel)
-	stop()
-	if err != nil {
-		return explain("Tunnel key", err)
-	}
-	return e.Dir.WriteSecret(e.Dir.TunnelToken(), []byte(key+"\n"))
+	return fresh, nil
 }
 
 func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
-
-func (e *Env) install(ctx context.Context, c *config.Config, cloudflared string) error {
-	stop := e.UI.Wait("Note \"Agent guide\"")
-	made, err := e.ensureGuide(ctx, c)
-	stop()
-	if err != nil {
-		return err
-	}
-	if made {
-		e.UI.Done("Note \"Agent guide\" created in Bear")
-	} else {
-		e.UI.Done("Note \"Agent guide\" is there")
-	}
-	if err := e.Dir.Save(*c); err != nil {
-		return err
-	}
-	if _, err := e.Dir.Load(); err != nil {
-		return err
-	}
-	e.UI.Done("Settings saved in %s", short(e.Dir.Config()))
-	if err := (history.Store{Dir: e.Dir.History()}).Init(ctx); err != nil {
-		return err
-	}
-	// cloudflared would otherwise read a config of the owner's other tunnels.
-	if err := e.Dir.WriteSecret(e.Dir.TunnelConfig(), []byte("# Written by bear-bridge. The tunnel's settings are at Cloudflare.\nno-autoupdate: true\n")); err != nil {
-		return err
-	}
-	err = e.waiting("Start bridge, tunnel and Bear", func() error { return e.installAgents(ctx, *c, cloudflared) })
-	if err != nil {
-		return err
-	}
-	e.UI.Done("Bridge, tunnel and Bear start by themselves from now on")
-	return nil
-}
 
 // ensureGuide creates the guide note, unless the one in the config is still
 // readable. It never takes over another note with the same title.
@@ -396,7 +321,7 @@ func (e *Env) ensureGuide(ctx context.Context, c *config.Config) (made bool, err
 		if n, err := s.Get(ctx, c.GuideNoteID, ""); err == nil && n.Location == "notes" {
 			return false, nil
 		}
-		e.UI.Warn("The old guide note is in the trash, hidden or gone. A new one is created.")
+		e.warn("guide", "The old guide note is in the trash, hidden or gone. A new one is created.")
 	}
 	var note struct{ ID string }
 	if err := s.Do(ctx, "create_note", map[string]any{"content": e.Guide}, &note); err != nil {
@@ -407,37 +332,6 @@ func (e *Env) ensureGuide(ctx context.Context, c *config.Config) (made bool, err
 	}
 	c.GuideNoteID = note.ID
 	return true, nil
-}
-
-func (e *Env) tryOut(ctx context.Context, c config.Config) bool {
-	local := func() error { return e.probeLocal(ctx, c) }
-	public := func() error { return errors.Join(e.probePublic(ctx, c)...) }
-	ok := true
-	for _, p := range []struct {
-		what  string
-		tries int
-		check func() error
-	}{
-		{"The bridge answers on this Mac and refuses strangers", 20, local},
-		{"The address answers and asks for a login", 60, public},
-	} {
-		var err error
-		stop := e.UI.Wait(p.what)
-		for range p.tries {
-			if err = p.check(); err == nil {
-				break
-			}
-			e.Sleep(2 * time.Second)
-		}
-		stop()
-		if err != nil {
-			ok = false
-			e.UI.Warn("%s: %s", p.what, strings.ReplaceAll(err.Error(), "\n", "; "))
-			continue
-		}
-		e.UI.Done("%s", p.what)
-	}
-	return ok
 }
 
 // probeLocal asks the bridge without a login. It must refuse.
@@ -458,6 +352,23 @@ func (e *Env) probeLocal(ctx context.Context, c config.Config) error {
 	return nil
 }
 
+// probeWay asks with a login that the bridge does not know. When the bridge
+// itself refuses it, everything between the internet and this Mac works.
+func (e *Env) probeWay(ctx context.Context, c config.Config, login cloudflare.ServiceToken) error {
+	res, err := e.fetch(ctx, address(c), "CF-Access-Client-Id", login.ClientID, "CF-Access-Client-Secret", login.ClientSecret)
+	switch {
+	case err != nil:
+		return errors.New("the address cannot be reached")
+	case res.Header.Get(bridge.VersionHeader) != "":
+		return nil
+	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
+		return errors.New("the login refuses the test")
+	case res.StatusCode == http.StatusBadGateway:
+		return errors.New("the front door does not reach this Mac")
+	}
+	return fmt.Errorf("the address answers %d instead of this Mac", res.StatusCode)
+}
+
 // probePublic asks the public address without a login, like a stranger.
 func (e *Env) probePublic(ctx context.Context, c config.Config) []error {
 	res, err := e.fetch(ctx, address(c))
@@ -469,13 +380,15 @@ func (e *Env) probePublic(ctx context.Context, c config.Config) []error {
 	if res.StatusCode != http.StatusUnauthorized || !strings.Contains(challenge, `realm="OAuth"`) || res.Header.Get(bridge.VersionHeader) != "" {
 		bad = append(bad, fmt.Errorf("Cloudflare does not ask for a login there (answer %d)", res.StatusCode))
 	}
-	if !strings.Contains(res.Header.Get("X-Robots-Tag"), "noindex") {
+	// Cloudflare's own login answers for a free address, and nothing can be added
+	// to that.
+	if !cloudflare.IsFree(c.Host) && !strings.Contains(res.Header.Get("X-Robots-Tag"), "noindex") {
 		bad = append(bad, errors.New("the answer does not tell search engines to stay away"))
 	}
 	return bad
 }
 
-func (e *Env) fetch(ctx context.Context, url string) (*http.Response, error) {
+func (e *Env) fetch(ctx context.Context, url string, header ...string) (*http.Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -484,6 +397,9 @@ func (e *Env) fetch(ctx context.Context, url string) (*http.Response, error) {
 	}
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("User-Agent", "bear-bridge")
+	for i := 0; i < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
 	res, err := e.HTTP.Do(req)
 	if err != nil {
 		return nil, err

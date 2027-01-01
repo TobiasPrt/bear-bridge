@@ -4,7 +4,7 @@
 <!-- The bridge: answers the tunnel on a loopback address. -->
 <dict>
 	<key>Label</key>
-	<string>bear-bridge.server</string>
+	<string>{{.Label}}</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>{{.Bridge}}</string>
@@ -15,7 +15,9 @@
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>PATH</key>
-		<string>{{.Path}}</string>
+		<string>{{.Path}}</string>{{range $name, $value := .Variables}}
+		<key>{{$name}}</key>
+		<string>{{$value}}</string>{{end}}
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>

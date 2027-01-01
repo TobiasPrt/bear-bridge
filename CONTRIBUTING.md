@@ -17,9 +17,10 @@ go build ./cmd/bear-bridge
 gofmt -l .
 go vet ./...
 go test -race ./...
+node --test worker/*.test.mjs
 ```
 
-`gofmt` must print nothing. The tests use stand-ins for Bear, Cloudflare and the background jobs. They need no account, and they do not touch an installed bear-bridge.
+The last one tests the front door and needs Node 22 or newer, but no packages. `gofmt` must print nothing. The tests use stand-ins for Bear, Cloudflare and the background jobs. They need no account, and they do not touch an installed bear-bridge.
 
 ### See the commands without an account
 
@@ -30,7 +31,26 @@ go test -c -o /tmp/demo ./internal/setup
 BEAR_DEMO=setup /tmp/demo -test.run TestDemo
 ```
 
-Other values are `doctor`, `problems`, `token` and `restart`. The API token is `made-up-api-token`.
+Other values are `check`, `upgrade`, `doctor`, `problems`, `token`, `restart` and `remove`. The sign-in works by itself. The API token is `made-up-api-token`.
+
+### Run a complete test setup next to a real one
+
+With these variables, bear-bridge uses names, a folder and ports of its own, on the Mac and at Cloudflare. It does not touch an installed bear-bridge:
+
+| Variable | What it is |
+| --- | --- |
+| `BEAR_BRIDGE_TEST` | A name, such as `demo`. Everything is then called `bear-bridge-test-demo`. |
+| `BEAR_BRIDGE_TEST_PORT` | The first of two ports. Without it, 18377. |
+| `BEAR_BRIDGE_TEST_CLOUDFLARE` | A stand-in for Cloudflare on this Mac. Without it, the real Cloudflare is used. |
+| `BEAR_BRIDGE_TEST_CLOUDFLARED` | A stand-in for the tunnel program. |
+
+The stand-in also brings a Bear with made-up notes:
+
+```sh
+go run ./scripts/standin
+```
+
+It prints the variables. Set them in another window and run the commands there. `--new-account` makes an account without anything in it, `--no-tunnel` a network that blocks the private line, and `--slow 5` an address that needs a moment. Run `bear-bridge remove` before you end the stand-in.
 
 ### Test with the real Bear
 
@@ -45,9 +65,10 @@ This uses Bear on your Mac. It sees only notes tagged `#bridge-test`, makes a fe
 | Folder | What is in it |
 | --- | --- |
 | `cmd/bear-bridge` | the command line |
-| `internal/setup` | setup, doctor, token and restart |
+| `internal/setup` | the commands, for people and for programs |
 | `internal/ui` | how the commands look in a terminal and in a pipe |
-| `internal/cloudflare` | everything that setup creates at Cloudflare |
+| `internal/cloudflare` | the sign-in, and everything that setup creates at Cloudflare |
+| `worker` | the front door, which runs at Cloudflare |
 | `internal/access` | checks who sends a request |
 | `internal/bridge` | decides what an agent may do, and the undo tools |
 | `internal/bear` | talks to Bear |
@@ -55,7 +76,9 @@ This uses Bear on your Mac. It sees only notes tagged `#bridge-test`, makes a fe
 | `internal/config` | the settings file |
 | `internal/logfile` | the log |
 | `deploy` | the background jobs |
+| `docs/json.md` | how programs talk to the commands |
 | `docs/releases` | what is new in each version |
+| `scripts/standin` | a made-up Cloudflare and Bear, to try everything |
 | `scripts/release` | publishes a new version on GitHub |
 
 ## Pull requests

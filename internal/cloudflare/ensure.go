@@ -15,7 +15,6 @@ import (
 // the host name, so that it is found again even without the config file.
 
 const (
-	comment     = "bear-bridge"
 	ownerPolicy = "bear-bridge: owner"
 	tokenPolicy = "bear-bridge: token "
 	phase       = "http_response_headers_transform"
@@ -50,33 +49,67 @@ var RedirectURIs = []string{
 	"https://vscode.dev/redirect",
 }
 
-func name(host string) string { return "bear-bridge " + host }
+func (c *Client) brand() string {
+	if c.Name == "" {
+		return "bear-bridge"
+	}
+	return c.Name
+}
+
+func (c *Client) name(host string) string { return c.brand() + " " + host }
 
 // Zone is a domain at Cloudflare.
 type Zone struct{ ID, Name, AccountID string }
 
-// ErrNoZone means that the token sees no domain for the host name.
-var ErrNoZone = errors.New("no active domain for this address is visible to the token")
-
-// FindZone returns the domain that the host name belongs to.
-func (c *Client) FindZone(ctx context.Context, host string) (Zone, error) {
-	labels := strings.Split(host, ".")
-	for i := 0; i < len(labels)-1; i++ {
-		candidate := strings.Join(labels[i:], ".")
-		var zones []struct {
-			ID, Name, Status string
-			Account          struct{ ID string }
-		}
-		if err := c.get(ctx, "/zones?name="+url.QueryEscape(candidate), &zones); err != nil {
-			return Zone{}, err
-		}
-		for _, z := range zones {
-			if z.Name == candidate && z.Status == "active" {
-				return Zone{z.ID, z.Name, z.Account.ID}, nil
-			}
+// Zones returns the active domains of an account.
+func (c *Client) Zones(ctx context.Context, account string) ([]Zone, error) {
+	all, err := c.list(ctx, "/zones", url.Values{"account.id": {account}, "status": {"active"}})
+	if err != nil {
+		return nil, err
+	}
+	zones := []Zone{}
+	for _, z := range all {
+		owner, _ := z["account"].(object)
+		if str(z, "status") == "active" && str(owner, "id") == account {
+			zones = append(zones, Zone{str(z, "id"), str(z, "name"), account})
 		}
 	}
-	return Zone{}, ErrNoZone
+	return zones, nil
+}
+
+// Account is a Cloudflare account that the login can use.
+type Account struct{ ID, Name string }
+
+// Accounts returns the accounts of the login.
+func (c *Client) Accounts(ctx context.Context) ([]Account, error) {
+	all, err := c.list(ctx, "/accounts", nil)
+	accounts := []Account{}
+	for _, a := range all {
+		accounts = append(accounts, Account{str(a, "id"), str(a, "name")})
+	}
+	if err == nil && len(accounts) > 0 {
+		return accounts, nil
+	}
+	// Some logins may list only what the person is a member of.
+	members, second := c.list(ctx, "/memberships", url.Values{"status": {"accepted"}})
+	if second != nil {
+		return accounts, err
+	}
+	for _, m := range members {
+		if a, _ := m["account"].(object); str(a, "id") != "" {
+			accounts = append(accounts, Account{str(a, "id"), str(a, "name")})
+		}
+	}
+	return accounts, nil
+}
+
+// Email returns the address of the person who signed in, or nothing.
+func (c *Client) Email(ctx context.Context) string {
+	var user object
+	if c.get(ctx, "/user", &user) != nil {
+		return ""
+	}
+	return str(user, "email")
 }
 
 // ErrNoOrganization means that Zero Trust was never switched on.
@@ -125,10 +158,14 @@ func (c *Client) EnsureApp(ctx context.Context, account, host, knownID, idp stri
 	if err != nil {
 		return "", "", err
 	}
+	// The one with the right name wins over the known one: an address must not
+	// have two.
 	var have object
 	for _, app := range all {
-		if str(app, "id") == knownID && knownID != "" || str(app, "name") == name(host) {
-			have = app
+		if named := str(app, "name") == c.name(host); named || str(app, "id") == knownID && knownID != "" {
+			if named || have == nil {
+				have = app
+			}
 			continue
 		}
 		if covers(app, host) {
@@ -153,7 +190,7 @@ func (c *Client) EnsureApp(ctx context.Context, account, host, knownID, idp stri
 		uris = merged
 	}
 	want := object{
-		"name": name(host), "type": "self_hosted", "domain": host,
+		"name": c.name(host), "type": "self_hosted", "domain": host,
 		"destinations":              []any{object{"type": "public", "uri": host}},
 		"allowed_idps":              []any{idp},
 		"session_duration":          "24h",
@@ -286,7 +323,7 @@ type ServiceToken struct {
 func (c *Client) CreateToken(ctx context.Context, account, tokenName string) (ServiceToken, error) {
 	var t ServiceToken
 	err := c.change(ctx, "the service token", http.MethodPost, "/accounts/"+account+"/access/service_tokens",
-		object{"name": "bear-bridge " + tokenName, "duration": "8760h"}, &t)
+		object{"name": c.name(tokenName), "duration": "8760h"}, &t)
 	if err == nil && (t.ID == "" || t.ClientID == "" || t.ClientSecret == "") {
 		err = errors.New("Cloudflare returned an incomplete service token")
 	}
@@ -320,40 +357,94 @@ func (c *Client) DeleteToken(ctx context.Context, account, tokenID string) error
 	return err
 }
 
-// EnsureTunnel creates the tunnel and points it at the bridge.
-func (c *Client) EnsureTunnel(ctx context.Context, account, host, knownID, origin string) (string, error) {
+// EnsureTunnel creates the tunnel. It gets no address of its own: only the
+// front door reaches the Mac through it.
+func (c *Client) EnsureTunnel(ctx context.Context, account, host, knownID string) (string, error) {
 	path := "/accounts/" + account + "/cfd_tunnel"
-	all, err := c.list(ctx, path, url.Values{"is_deleted": {"false"}})
+	have, err := c.findTunnel(ctx, account, host, knownID)
 	if err != nil {
 		return "", err
 	}
-	id := ""
-	for _, t := range all {
-		if str(t, "id") == knownID && knownID != "" || str(t, "name") == name(host) && id == "" {
-			id = str(t, "id")
+	if id := str(have, "id"); id != "" {
+		if str(have, "name") == c.name(host) {
+			return id, nil
 		}
+		return id, c.change(ctx, "the tunnel's name", http.MethodPatch, path+"/"+id, object{"name": c.name(host)}, nil)
 	}
-	if id == "" {
-		var made object
-		if err := c.change(ctx, "the tunnel", http.MethodPost, path, object{"name": name(host), "config_src": "cloudflare"}, &made); err != nil {
-			return "", err
-		}
-		if id = str(made, "id"); id == "" {
-			return "", errors.New("Cloudflare returned a tunnel without id")
-		}
-	}
-	want := object{"ingress": []any{
-		object{"hostname": host, "service": origin},
-		object{"service": "http_status:404"},
-	}}
-	var have object
-	if err := c.get(ctx, path+"/"+id+"/configurations", &have); err != nil && !notFound(err) {
+	var made object
+	if err := c.change(ctx, "the tunnel", http.MethodPost, path, object{"name": c.name(host), "config_src": "cloudflare"}, &made); err != nil {
 		return "", err
 	}
-	if holds(have["config"], want) {
-		return id, nil
+	if str(made, "id") == "" {
+		return "", errors.New("Cloudflare returned a tunnel without id")
 	}
-	return id, c.change(ctx, "the tunnel's target", http.MethodPut, path+"/"+id+"/configurations", object{"config": want}, nil)
+	return str(made, "id"), nil
+}
+
+func (c *Client) findTunnel(ctx context.Context, account, host, knownID string) (object, error) {
+	all, err := c.list(ctx, "/accounts/"+account+"/cfd_tunnel", url.Values{"is_deleted": {"false"}})
+	if err != nil {
+		return nil, err
+	}
+	var named object
+	for _, t := range all {
+		if knownID != "" && str(t, "id") == knownID {
+			return t, nil
+		}
+		if str(t, "name") == c.name(host) && named == nil {
+			named = t
+		}
+	}
+	return named, nil
+}
+
+// Up to version 0.2.1 the address led straight into the tunnel. The next three
+// functions are for that.
+
+// TunnelIsPublic says whether the tunnel itself answers an address.
+func (c *Client) TunnelIsPublic(ctx context.Context, account, tunnel string) (bool, error) {
+	var have object
+	err := c.get(ctx, "/accounts/"+account+"/cfd_tunnel/"+tunnel+"/configurations", &have)
+	if err != nil {
+		if notFound(err) {
+			err = nil
+		}
+		return false, err
+	}
+	config, _ := have["config"].(object)
+	rules, _ := config["ingress"].([]any)
+	for _, r := range rules {
+		if o, _ := r.(object); str(o, "hostname") != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// PointTunnel lets the tunnel answer the address itself, as before 1.0.
+func (c *Client) PointTunnel(ctx context.Context, account, tunnel, host, origin string) error {
+	return c.setIngress(ctx, account, tunnel, []any{
+		object{"hostname": host, "service": origin},
+		object{"service": "http_status:404"},
+	})
+}
+
+// CloseTunnel takes the address away from the tunnel.
+func (c *Client) CloseTunnel(ctx context.Context, account, tunnel string) error {
+	return c.setIngress(ctx, account, tunnel, []any{object{"service": "http_status:404"}})
+}
+
+func (c *Client) setIngress(ctx context.Context, account, tunnel string, ingress []any) error {
+	path := "/accounts/" + account + "/cfd_tunnel/" + tunnel + "/configurations"
+	want := object{"ingress": ingress}
+	var have object
+	if err := c.get(ctx, path, &have); err != nil && !notFound(err) {
+		return err
+	}
+	if holds(have["config"], want) {
+		return nil
+	}
+	return c.change(ctx, "the tunnel's target", http.MethodPut, path, object{"config": want}, nil)
 }
 
 // TunnelToken returns the key with which cloudflared runs the tunnel.
@@ -368,31 +459,6 @@ func (c *Client) TunnelToken(ctx context.Context, account, tunnel string) (strin
 	return token, nil
 }
 
-// EnsureDNS points the host name at the tunnel.
-func (c *Client) EnsureDNS(ctx context.Context, zone, host, tunnel string) error {
-	path := "/zones/" + zone + "/dns_records"
-	all, err := c.list(ctx, path, url.Values{"name": {host}})
-	if err != nil {
-		return err
-	}
-	want := object{"type": "CNAME", "name": host, "content": tunnel + ".cfargotunnel.com", "proxied": true}
-	for _, r := range all {
-		kind := str(r, "type")
-		if !strings.EqualFold(str(r, "name"), host) || kind != "A" && kind != "AAAA" && kind != "CNAME" {
-			continue
-		}
-		if holds(r, want) {
-			return nil
-		}
-		if str(r, "comment") != comment && str(r, "content") != want["content"] {
-			return &Conflict{"a DNS record (" + kind + ")"}
-		}
-		return c.change(ctx, "the DNS record", http.MethodPatch, path+"/"+str(r, "id"), want, nil)
-	}
-	want["comment"], want["ttl"] = comment, 1
-	return c.change(ctx, "the DNS record", http.MethodPost, path, want, nil)
-}
-
 // EnsureNoIndex adds one rule that keeps the host name out of search engines,
 // also on Cloudflare's own login pages. Other rules stay as they are.
 func (c *Client) EnsureNoIndex(ctx context.Context, zone, host string) error {
@@ -401,8 +467,8 @@ func (c *Client) EnsureNoIndex(ctx context.Context, zone, host string) error {
 		"expression": fmt.Sprintf("http.host eq %q", host), "action": "rewrite", "enabled": true,
 		"action_parameters": object{"headers": object{"X-Robots-Tag": object{"operation": "set", "value": "noindex, nofollow"}}},
 	}
-	ref := "bear_bridge_noindex_" + strings.NewReplacer(".", "_", "-", "_").Replace(host)
-	full := merge(rule, object{"ref": ref, "description": "bear-bridge: keep " + host + " out of search engines"})
+	ref := c.noIndexRef(host)
+	full := merge(rule, object{"ref": ref, "description": c.brand() + ": keep " + host + " out of search engines"})
 
 	rulesets := "/zones/" + zone + "/rulesets"
 	var set object
@@ -433,4 +499,8 @@ func (c *Client) EnsureNoIndex(ctx context.Context, zone, host string) error {
 		}
 	}
 	return c.change(ctx, what, http.MethodPost, path, full, nil)
+}
+
+func (c *Client) noIndexRef(host string) string {
+	return strings.NewReplacer(".", "_", "-", "_").Replace(c.brand() + "_noindex_" + host)
 }

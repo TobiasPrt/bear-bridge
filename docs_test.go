@@ -309,3 +309,32 @@ func TestSecurityHasEveryFile(t *testing.T) {
 		}
 	}
 }
+
+// docs/json.md lists what a program can get.
+func TestJSONPageHasEveryID(t *testing.T) {
+	page := spans(read(t, "docs/json.md"))
+	list, err := filepath.Glob("internal/setup/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first argument of these functions is an id.
+	calls := regexp.MustCompile(`(?:\b(?:e|r)\.(?:done|warn|fail|tell|waiting|check|result|open)\(|\.checkJob\(ctx, |\.pause\(ctx, |\bID: )"([a-z_]+)"`)
+	found := 0
+	for _, path := range list {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		for _, m := range calls.FindAllStringSubmatch(read(t, path), -1) {
+			found++
+			if strings.HasSuffix(m[1], "_") || slices.Contains([]string{"domain", "word"}, m[1]) {
+				continue // the start of an id, or a question for the terminal only
+			}
+			if !slices.Contains(page, m[1]) {
+				t.Errorf("docs/json.md: add the id `%s` of %s", m[1], path)
+			}
+		}
+	}
+	if found < 50 {
+		t.Errorf("docs_test.go does not understand internal/setup any more: %d ids", found)
+	}
+}

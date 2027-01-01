@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,11 +21,13 @@ import (
 	"testing"
 	"time"
 
+	files "github.com/TobiasPrt/bear-bridge"
 	"github.com/TobiasPrt/bear-bridge/internal/bear/beartest"
 	"github.com/TobiasPrt/bear-bridge/internal/bridge"
 	"github.com/TobiasPrt/bear-bridge/internal/cloudflare"
 	"github.com/TobiasPrt/bear-bridge/internal/cloudflare/cftest"
 	"github.com/TobiasPrt/bear-bridge/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/history"
 	"github.com/TobiasPrt/bear-bridge/internal/ui"
 )
 
@@ -35,7 +38,22 @@ func TestMain(m *testing.M) {
 
 const (
 	host  = "bear.example.com"
+	free  = "bear." + cftest.Subdomain + ".workers.dev"
 	email = "owner@example.com"
+)
+
+// What is typed in a whole run of setup.
+var (
+	onOwnDomain   = []string{"", "", "2", "", "", ""} // Bear's settings, sign in, own domain, "bear", email, days
+	onFreeAddress = []string{"", "", "", "", "", ""}
+	keepAll       = []string{"", "", "", ""} // sign in, address, email, days
+	withToken     = []string{"", "2", cftest.Token, "2", "", "", ""}
+)
+
+// The labels of the background jobs.
+const (
+	serverLabel = "bear-bridge.server"
+	tunnelLabel = "bear-bridge.tunnel"
 )
 
 // fixture is a Mac with a fake Bear, a fake Cloudflare and a fake launchd.
@@ -56,6 +74,8 @@ type fixture struct {
 	stopTakes time.Duration            // how long a job needs to stop
 	stopping  map[string]time.Duration // what is left of it
 	broken    map[string]bool          // jobs that launchd never starts
+	noUDP     bool                     // the network lets no QUIC through
+	sleeps    string                   // minutes until this Mac sleeps
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -63,19 +83,57 @@ func newFixture(t *testing.T) *fixture {
 		foreign: map[string]bool{}, ports: map[string]string{}, stopping: map[string]time.Duration{}, broken: map[string]bool{}}
 	f.env = &Env{
 		Dir: config.Dir(filepath.Join(t.TempDir(), "Application Support")), Version: "1.2.3", Guide: "# Agent guide\n\nTemplate.",
-		UI: ui.Plain(f.out), OpenURL: func(u string) error { f.opened = append(f.opened, u); return nil },
-		API: f.api.URL, HTTP: &http.Client{Transport: f, CheckRedirect: noRedirect},
+		UI: ui.Plain(f.out), OpenURL: f.browse,
+		API: f.api.URL, Dash: f.api.URL, HTTP: &http.Client{Transport: f, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		Instance: config.Instance{Name: config.DefaultName}, Worker: files.Worker,
 		Run: f.run, Look: func(string) (string, error) { return "/opt/homebrew/bin/cloudflared", nil },
 		InUse: func(addr string) bool { return f.holder(addr) != "" },
 		Sleep: f.sleep, AgentsDir: filepath.Join(t.TempDir(), "LaunchAgents"), UID: 501,
 		Bridge: "/opt/homebrew/opt/bear-bridge/bin/bear-bridge",
 	}
 	f.env.ReadSecret = func() (string, error) { return readSecretLine(f.env.In) }
+	f.api.Origin, f.sleeps = f.mac, "0"
 	// The config names the fake bearcli before setup runs.
 	if err := f.env.Dir.Save(config.Config{BearCLI: f.bear.Path}); err != nil {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// browse is the browser of the owner, who clicks on Allow. The owner looks only
+// at pages on this Mac here.
+func (f *fixture) browse(u string) error {
+	if !strings.HasPrefix(u, "http://localhost:") {
+		f.opened = append(f.opened, u)
+		return nil
+	}
+	res, err := http.Get(u)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	page, err := io.ReadAll(res.Body)
+	f.opened = append(f.opened, "sign-in: "+string(regexp.MustCompile(`<h1>(.*)</h1>`).FindSubmatch(append(page, "<h1></h1>"...))[1]))
+	return err
+}
+
+// mac is what Cloudflare reaches through the tunnel.
+func (f *fixture) mac(port int, r *http.Request) (*http.Response, error) {
+	if f.holder("127.0.0.1:"+strconv.Itoa(port)) != serverLabel || !f.tunnelUp() {
+		return nil, errors.New("no connection")
+	}
+	status := 401
+	if r.Header.Get("Cf-Access-Jwt-Assertion") != "" {
+		status = 403
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{bridge.VersionHeader: {f.running}}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+}
+
+// tunnelUp says whether cloudflared reaches Cloudflare. Without QUIC it does
+// only when it may use something else.
+func (f *fixture) tunnelUp() bool {
+	plist, _ := os.ReadFile(f.env.agentFile(tunnelJob))
+	return f.loaded[tunnelLabel] && !(f.noUDP && bytes.Contains(plist, []byte("<string>quic</string>")))
 }
 
 func readSecretLine(in *bufio.Reader) (string, error) {
@@ -108,7 +166,7 @@ func (f *fixture) sleep(d time.Duration) {
 	}
 }
 
-func (f *fixture) run(_ context.Context, name string, args ...string) ([]byte, error) {
+func (f *fixture) run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	line := strings.Join(append([]string{filepath.Base(name)}, args...), " ")
 	f.ran = append(f.ran, line)
 	failed := errors.New("exit status 1")
@@ -126,6 +184,11 @@ func (f *fixture) run(_ context.Context, name string, args ...string) ([]byte, e
 		switch label {
 		case serverLabel:
 			f.ports[label] = f.config().Listen
+			store := history.Store{Dir: f.env.Dir.History()} // as "bear-bridge serve" does
+			if err := store.Init(ctx); err != nil {
+				return nil, err
+			}
+			_, _ = store.Import(ctx)
 		case tunnelLabel:
 			plist, _ := os.ReadFile(args[2])
 			f.ports[label] = string(metricsArg.FindSubmatch(plist)[1])
@@ -142,6 +205,8 @@ func (f *fixture) run(_ context.Context, name string, args ...string) ([]byte, e
 			return nil, failed
 		}
 		return []byte("state = running\n\tpid = " + jobPIDs[label] + "\n"), nil
+	case strings.HasPrefix(line, "pmset"):
+		return []byte("Battery Power:\n sleep                1\nAC Power:\n displaysleep         10\n sleep                " + f.sleeps + "\n"), nil
 	case strings.HasPrefix(line, "lsof"):
 		label := f.holder("127.0.0.1" + strings.TrimPrefix(args[4], "-iTCP"))
 		if label == "" || jobPIDs[label] != args[3] {
@@ -164,30 +229,15 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	case serverLabel:
 		h.Set(bridge.VersionHeader, f.running)
 		return answer(401)
-	case tunnelLabel, "another program":
-		return answer(200)
-	}
-	switch r.URL.Host {
-	case cftest.Team:
-		return answer(200)
-	case host:
-		var found bool
-		f.api.Edit(func() {
-			found = len(f.api.Records) > 0
-			if f.api.Ruleset != nil {
-				h.Set("X-Robots-Tag", "noindex, nofollow")
-			}
-			if len(f.api.Apps) > 0 {
-				h.Set("WWW-Authenticate", `Bearer realm="OAuth"`)
-			} else {
-				h.Set(bridge.VersionHeader, f.running)
-			}
-		})
-		if found {
-			return answer(401)
+	case tunnelLabel:
+		if !f.tunnelUp() {
+			return answer(503)
 		}
+		return answer(200)
+	case "another program":
+		return answer(200)
 	}
-	return nil, errors.New("connection refused")
+	return f.api.RoundTrip(r)
 }
 
 // typist answers one line per question and shows it, like a terminal. The API
@@ -234,6 +284,39 @@ func (f *fixture) setup(lines ...string) {
 	if err := f.env.Setup(f.t.Context()); err != nil {
 		f.t.Fatalf("setup: %v\n%s", err, f.out)
 	}
+	f.closed()
+}
+
+// closed checks what has to be true after every command: no address led to the
+// Mac without a login, and the access to Cloudflare was given back.
+func (f *fixture) closed() {
+	f.t.Helper()
+	if n := f.api.Valid(); n != 0 {
+		f.t.Errorf("%d sign-ins still work", n)
+	}
+	f.api.Edit(func() {
+		if len(f.api.Exposed) != 0 {
+			f.t.Errorf("open without a login: %v", f.api.Exposed)
+		}
+		for _, x := range f.api.Tokens {
+			if strings.Contains(x["name"].(string), "setup test") {
+				f.t.Errorf("the login of the test is left: %v", x)
+			}
+		}
+	})
+}
+
+// wrote returns the changes, without the login that the test of the whole way
+// makes and removes again.
+func (f *fixture) wrote() []string {
+	all := f.api.Writes()
+	i := slices.IndexFunc(all, func(s string) bool {
+		return strings.HasPrefix(s, "POST ") && strings.HasSuffix(s, "/access/service_tokens")
+	})
+	if n := len(all); i >= 0 && n >= i+4 && strings.HasPrefix(all[n-2], "DELETE ") && strings.HasPrefix(all[n-1], "DELETE ") {
+		all = slices.Delete(all[:n-2], i, i+2)
+	}
+	return all
 }
 
 func (f *fixture) config() config.Config {
@@ -248,7 +331,7 @@ func (f *fixture) config() config.Config {
 func (f *fixture) snapshot() string {
 	var s string
 	f.api.Edit(func() {
-		data, _ := json.MarshalIndent([]any{f.api.IDPs, f.api.Apps, f.api.Policies, f.api.Tunnels, f.api.Configs, f.api.Records, f.api.Ruleset, f.api.Tokens}, "", " ")
+		data, _ := json.MarshalIndent([]any{f.api.IDPs, f.api.Apps, f.api.Policies, f.api.Tunnels, f.api.Configs, f.api.Records, f.api.Ruleset, f.api.Tokens, f.api.Scripts, f.api.Routes, f.api.Services}, "", " ")
 		s = string(data)
 	})
 	return s
@@ -279,14 +362,14 @@ func (f *fixture) showsPermissions(list []string) {
 }
 
 func TestSetup(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.api.Edit(func() { // the owner's own rule must survive
 		f.api.Ruleset = map[string]any{"id": "ruleset-0", "rules": []any{map[string]any{"id": "rule-0", "ref": "mine", "expression": "true", "action": "rewrite"}}}
 	})
-	f.setup("", host, email, "", cftest.Token)
+	f.setup(onOwnDomain...)
 	f.record("setup-first-run.txt")
-	f.shows("https://"+host+"/mcp", "Done.", "Days until you have to sign in again (such as 30 or 180) [30]")
-	f.showsPermissions(SetupPermissions)
+	f.shows("https://"+host+"/mcp", "Done.", "Days until you have to sign in again (such as 30 or 180) [30]", "After the login, the address leads to this Mac")
 
 	var want map[string]any
 	if err := json.Unmarshal([]byte(`{
@@ -315,13 +398,21 @@ func TestSetup(t *testing.T) {
 		if len(f.api.Policies[c.Cloudflare.AppID]) != 1 || !strings.Contains(string(policy), `"decision":"allow"`) || !strings.Contains(string(policy), `{"email":{"email":"owner@example.com"}}`) {
 			t.Errorf("policies: %s", policy)
 		}
-		rec := f.api.Records[0]
-		if rec["type"] != "CNAME" || rec["name"] != host || rec["content"] != c.Cloudflare.TunnelID+".cfargotunnel.com" || rec["proxied"] != true {
-			t.Errorf("record: %v", rec)
+		if got, want := mustJSON(f.api.Records[0]), `{"comment":"bear-bridge","content":"100::",`; len(f.api.Records) != 1 || !strings.HasPrefix(got, want) || !strings.Contains(got, `"name":"`+host+`","proxied":true`) {
+			t.Errorf("record: %s", got)
 		}
-		ingress, _ := json.Marshal(f.api.Configs[c.Cloudflare.TunnelID])
-		if !strings.Contains(string(ingress), `"service":"http://127.0.0.1:8377"`) || !strings.Contains(string(ingress), "http_status:404") {
-			t.Errorf("tunnel: %s", ingress)
+		if got := mustJSON(f.api.Services); !strings.Contains(got, `{"ipv4":"127.0.0.1","network":{"tunnel_id":"`+c.Cloudflare.TunnelID+`"}},"http_port":8377,`) {
+			t.Errorf("private line: %s", got)
+		}
+		if got := mustJSON(f.api.Routes); !strings.Contains(got, `"pattern":"bear.example.com/*","script":"bear-bridge-bear-example-com"`) {
+			t.Errorf("route: %s", got)
+		}
+		door := f.api.Scripts["bear-bridge-bear-example-com"]
+		if len(f.api.Scripts) != 1 || door.Source != files.Worker || door.Enabled || door.Previews || !strings.Contains(mustJSON(door.Meta), `"service_id":"`+c.Cloudflare.ServiceID+`"`) {
+			t.Errorf("front door: %+v", door)
+		}
+		if len(f.api.Configs) != 0 {
+			t.Errorf("the tunnel has an address: %v", f.api.Configs)
 		}
 		rules := f.api.Ruleset["rules"].([]any)
 		mine, _ := json.Marshal(rules[0])
@@ -332,8 +423,8 @@ func TestSetup(t *testing.T) {
 		}
 	})
 	// The login is in place before the address exists.
-	writes := f.api.Writes()
-	if last := writes[len(writes)-1]; !strings.HasPrefix(last, "POST /zones/") || !strings.HasSuffix(last, "/dns_records") {
+	writes := f.wrote()
+	if last := writes[len(writes)-1]; !strings.HasPrefix(last, "POST /zones/") || !strings.HasSuffix(last, "/workers/routes") {
 		t.Errorf("last change: %s", last)
 	}
 
@@ -344,7 +435,7 @@ func TestSetup(t *testing.T) {
 	if got := f.bear.Get(c.GuideNoteID).Content; got != f.env.Guide {
 		t.Errorf("guide note: %q", got)
 	}
-	if !slices.Equal(f.opened, []string{"https://dash.cloudflare.com/profile/api-tokens"}) {
+	if !slices.Equal(f.opened, []string{"sign-in: You are signed in"}) {
 		t.Errorf("opened %v", f.opened)
 	}
 	f.checkSecrets()
@@ -389,32 +480,33 @@ func (f *fixture) checkSecrets() {
 func (f *fixture) checkAgents() {
 	f.t.Helper()
 	for _, a := range agents {
-		path := f.env.agentFile(a.label)
-		if !f.loaded[a.label] {
-			f.t.Errorf("%s is not loaded", a.label)
+		path := f.env.agentFile(a.job)
+		if !f.loaded[f.env.label(a.job)] {
+			f.t.Errorf("%s is not loaded", f.env.label(a.job))
 		}
 		if out, err := exec.Command("/usr/bin/plutil", "-lint", path).CombinedOutput(); err != nil {
 			f.t.Errorf("%s", out)
 		}
 		data, _ := os.ReadFile(path)
-		if bytes.Contains(data, []byte("{{")) || !bytes.Contains(data, []byte("<string>"+a.label+"</string>")) {
+		if bytes.Contains(data, []byte("{{")) || !bytes.Contains(data, []byte("<string>"+f.env.label(a.job)+"</string>")) {
 			f.t.Errorf("%s: %s", path, data)
 		}
 	}
 }
 
 func TestSetupTwiceChangesNothing(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.setup("", host, email, "180", cftest.Token)
+	f.setup("", "", "2", "", "", "180")
 	f.api.Writes()
 	before, config1, notes := f.snapshot(), f.config(), len(f.bear.Notes())
 
-	f.setup("", "", "", cftest.Token)
-	if w := f.api.Writes(); len(w) != 0 {
+	f.setup(keepAll...)
+	if w := f.wrote(); len(w) != 0 {
 		t.Errorf("the second run changed: %v", w)
 	}
 	f.record("setup-second-run.txt")
-	f.shows(`Note "Agent guide" is there`, "already right", "again (such as 30 or 180) [180]")
+	f.shows(`Note "Agent guide" in Bear`, "already right", "again (such as 30 or 180) [180]")
 	if !strings.Contains(before, `"session_duration": "4320h"`) || f.snapshot() != before {
 		t.Error("the 180 days were lost")
 	}
@@ -429,23 +521,24 @@ func TestSetupTwiceChangesNothing(t *testing.T) {
 	if err := f.env.Dir.Save(config.Config{BearCLI: f.bear.Path}); err != nil {
 		t.Fatal(err)
 	}
-	f.setup("", host, email, "180", cftest.Token)
-	if w := f.api.Writes(); len(w) != 0 {
+	f.setup("", "", "2", "", "", "", "180") // it asks whether to take over the earlier one
+	if w := f.wrote(); len(w) != 0 {
 		t.Errorf("without the config file it changed: %v", w)
 	}
 }
 
 func TestGuideOutsideOnlyTags(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.setup("", host, email, "", cftest.Token)
+	f.setup(onOwnDomain...)
 	c, notes := f.config(), len(f.bear.Notes())
 	c.OnlyTags = []string{"agents"}
 	if err := f.env.Dir.Save(c); err != nil {
 		t.Fatal(err)
 	}
 
-	f.setup("", "", "", cftest.Token)
-	f.shows(`Note "Agent guide" is there`)
+	f.setup(keepAll...)
+	f.shows(`Note "Agent guide" in Bear`)
 	if got := f.config(); got.GuideNoteID != c.GuideNoteID || !slices.Equal(got.OnlyTags, c.OnlyTags) {
 		t.Errorf("config: %+v", got)
 	}
@@ -472,8 +565,9 @@ func TestGuideOutsideOnlyTags(t *testing.T) {
 func mustJSON(v any) string { data, _ := json.Marshal(v); return string(data) }
 
 func TestSetupRepairs(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.setup("", host, email, "", cftest.Token)
+	f.setup(onOwnDomain...)
 	f.api.Edit(func() {
 		app := f.api.Apps[0]
 		oauth := app["oauth_configuration"].(map[string]any)
@@ -486,11 +580,17 @@ func TestSetupRepairs(t *testing.T) {
 		policy["require"] = []any{map[string]any{"geo": map[string]any{"country_code": "DE"}}}
 		f.api.Records[0]["proxied"] = false
 		f.api.Ruleset["rules"].([]any)[0].(map[string]any)["enabled"] = false
-		f.api.Configs[f.api.Tunnels[0]["id"].(string)]["config"] = map[string]any{"ingress": []any{map[string]any{"service": "http://127.0.0.1:1"}}}
+		f.api.Services[0]["http_port"] = float64(1)
+		f.api.Routes = nil
+		f.api.Scripts["bear-bridge-bear-example-com"].Enabled = true
 	})
 	f.api.Writes()
-	f.setup("", "", "", cftest.Token)
-	if w := f.api.Writes(); len(w) != 5 {
+	f.answer(keepAll...)
+	if err := f.env.Setup(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.api.Edit(func() { f.api.Exposed = nil }) // that was this test, until setup closed it
+	if w := f.wrote(); len(w) != 7 {
 		t.Errorf("repairs: %v", w)
 	}
 	f.api.Edit(func() {
@@ -503,16 +603,17 @@ func TestSetupRepairs(t *testing.T) {
 			t.Errorf("policy: %s", got)
 		}
 	})
-	if strings.Contains(f.snapshot(), "127.0.0.1:1\"") {
-		t.Error("the tunnel was not repaired")
+	if s := f.snapshot(); strings.Contains(s, `"http_port": 1,`) || strings.Contains(s, `"Enabled": true`) {
+		t.Error("the private line or the front door was not repaired")
 	}
 }
 
 // Who installed an older version gets the new return addresses with the next
 // run of setup. What the owner added stays, and nothing is listed twice.
 func TestSetupAddsReturnAddresses(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.setup("", host, email, "", cftest.Token)
+	f.setup(onOwnDomain...)
 	registration := func() map[string]any {
 		return f.api.Apps[0]["oauth_configuration"].(map[string]any)["dynamic_client_registration"].(map[string]any)
 	}
@@ -522,12 +623,12 @@ func TestSetupAddsReturnAddresses(t *testing.T) {
 	}
 	f.api.Edit(func() { registration()["allowed_uris"] = old })
 	f.api.Writes()
-	f.answer(cftest.Token)
+	f.answer("")
 	if err := f.env.Doctor(t.Context(), true); !errors.Is(err, ErrProblems) {
 		t.Errorf("doctor does not see that addresses are missing: %v", err)
 	}
-	f.setup("", "", "", cftest.Token)
-	if w := f.api.Writes(); len(w) != 1 {
+	f.setup(keepAll...)
+	if w := f.wrote(); len(w) != 1 {
 		t.Errorf("writes: %v", w)
 	}
 	f.api.Edit(func() {
@@ -541,8 +642,8 @@ func TestSetupAddsReturnAddresses(t *testing.T) {
 			}
 		}
 	})
-	f.setup("", "", "", cftest.Token)
-	if w := f.api.Writes(); len(w) != 0 {
+	f.setup(keepAll...)
+	if w := f.wrote(); len(w) != 0 {
 		t.Errorf("a further run changes something: %v", w)
 	}
 }
@@ -552,10 +653,11 @@ var exitTimeOut = regexp.MustCompile(`<key>ExitTimeOut</key>\s*<integer>(\d+)</i
 // launchd starts a job again only when the old one has ended, or when it ended
 // it after the job's ExitTimeOut.
 func TestRestartWaitsForTheLongestStop(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.setup("", host, email, "", cftest.Token)
+	f.setup(onOwnDomain...)
 	longest := time.Duration(0)
-	for _, label := range []string{serverLabel, tunnelLabel} { // the jobs that keep running
+	for _, label := range []string{serverJob, tunnelJob} { // the jobs that keep running
 		data, err := os.ReadFile(f.env.agentFile(label))
 		if err != nil {
 			t.Fatal(err)
@@ -573,13 +675,14 @@ func TestRestartWaitsForTheLongestStop(t *testing.T) {
 		t.Errorf("restart: %v\n%s", err, f.out)
 	}
 	f.checkAgents()
-	f.setup("", "", "", cftest.Token)
+	f.setup(keepAll...)
 	f.checkAgents()
 }
 
 func TestRestartGoesOnAfterAFailure(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.setup("", host, email, "", cftest.Token)
+	f.setup(onOwnDomain...)
 	started := func() (labels []string) {
 		for _, line := range f.ran {
 			if path, ok := strings.CutPrefix(line, "launchctl bootstrap gui/501 "); ok {
@@ -604,7 +707,7 @@ func TestRestartGoesOnAfterAFailure(t *testing.T) {
 	f.shows("Bootstrap failed: 5", "bear-bridge.tunnel restarted")
 
 	f.ran = nil
-	f.answer("", "", "", cftest.Token)
+	f.answer(keepAll...)
 	if err := f.env.Setup(t.Context()); err == nil || !strings.Contains(err.Error(), serverLabel) {
 		t.Errorf("setup: %v", err)
 	}
@@ -613,7 +716,7 @@ func TestRestartGoesOnAfterAFailure(t *testing.T) {
 	}
 
 	// Without all files there is nothing to restart, and nothing is stopped.
-	if err := os.Remove(f.env.agentFile(tunnelLabel)); err != nil {
+	if err := os.Remove(f.env.agentFile(tunnelJob)); err != nil {
 		t.Fatal(err)
 	}
 	f.ran = nil
@@ -625,6 +728,7 @@ func TestRestartGoesOnAfterAFailure(t *testing.T) {
 // Only whole addresses of known hosts, and a wildcard only as the last part of
 // a path: anything wider would let others receive a sign-in.
 func TestReturnAddressesAreNarrow(t *testing.T) {
+	t.Parallel()
 	for _, s := range cloudflare.RedirectURIs {
 		u, err := url.Parse(s)
 		if err != nil || u.Scheme != "https" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || strings.Contains(u.Host, "*") {
@@ -642,72 +746,149 @@ func TestReturnAddressesAreNarrow(t *testing.T) {
 }
 
 func TestSetupLeavesForeignThingsAlone(t *testing.T) {
-	f := newFixture(t)
-	f.api.Edit(func() {
-		f.api.Records = []map[string]any{{"id": "r0", "type": "A", "name": host, "content": "192.0.2.1"}}
-		f.api.Apps = []map[string]any{{"id": "a0", "name": "Old thing", "domain": host + "/mcp"}}
-	})
-	f.answer("", host, email, "", cftest.Token) // and nothing more: the owner gives up
-	if err := f.env.Setup(t.Context()); !errors.Is(err, ErrStopped) {
-		t.Fatalf("got %v\n%s", err, f.out)
+	t.Parallel()
+	own := map[string]any{"id": "x0"}
+	with := func(more map[string]any) []map[string]any { maps.Copy(more, own); return []map[string]any{more} }
+	for name, tt := range map[string]struct {
+		put  func(a *cftest.API)
+		says string
+		way  string
+	}{
+		"login": {func(a *cftest.API) { a.Apps = with(map[string]any{"name": "Old thing", "domain": host + "/mcp"}) }, `the Access application "Old thing"`, "2"},
+		"DNS record": {func(a *cftest.API) {
+			a.Records = with(map[string]any{"type": "A", "name": host, "content": "192.0.2.1"})
+		}, "a DNS record (A)", "2"},
+		"route": {func(a *cftest.API) { a.Routes = with(map[string]any{"pattern": host + "/blog*", "script": "blog"}) }, `the Worker route "bear.example.com/blog*"`, "2"},
+		"Worker, own": {func(a *cftest.API) {
+			a.Scripts["bear-bridge-bear-example-com"] = &cftest.Script{Meta: map[string]any{}}
+		}, `the Worker "bear-bridge-bear-example-com"`, "2"},
+		"Worker, free": {func(a *cftest.API) { a.Scripts["bear"] = &cftest.Script{Meta: map[string]any{}, Enabled: true} }, `the Worker "bear"`, "1"},
+		"login, free":  {func(a *cftest.API) { a.Apps = with(map[string]any{"name": "Old thing", "domain": free}) }, `the Access application "Old thing"`, "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.api.Edit(func() { tt.put(f.api) })
+			before := f.snapshot()
+			f.answer("", "", tt.way, "bear") // and nothing more: the owner gives up
+			if err := f.env.Setup(t.Context()); !errors.Is(err, ErrStopped) {
+				t.Fatalf("got %v\n%s", err, f.out)
+			}
+			f.shows("Already used. Try another word. (It is " + tt.says + ".)")
+			if w := f.api.Writes(); len(w) != 0 || f.snapshot() != before {
+				t.Errorf("changed %v", w)
+			}
+			if len(f.loaded) != 0 {
+				t.Error("installed although setup stopped")
+			}
+			f.setup("", "", tt.way, "bear", "notes", "", "") // another word
+			f.record("setup-word-taken-" + strings.NewReplacer(" ", "-", ",", "").Replace(name) + ".txt")
+			f.shows("Done.", "https://notes.")
+			if !strings.HasPrefix(name, "Worker") {
+				return
+			}
+			f.api.Edit(func() {
+				if len(f.api.Scripts) != 2 {
+					t.Errorf("Workers: %v", f.api.Scripts)
+				}
+			})
+		})
 	}
-	f.shows(`The Access application "Old thing" already uses ` + host)
+}
 
-	f.api.Edit(func() { f.api.Apps = nil })
-	f.answer("", host, email, "", cftest.Token)
-	if err := f.env.Setup(t.Context()); !errors.Is(err, ErrStopped) {
+// Something takes the address between the question and the work.
+func TestSetupConflictMeanwhile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.answer(append(slices.Clone(onOwnDomain), "")...)
+	block := true
+	f.env.Sleep = func(d time.Duration) { f.sleep(d) }
+	run := f.env.Run
+	f.env.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "bootstrap") && block { // the jobs start before the address opens
+			block = false
+			f.api.Edit(func() {
+				f.api.Records = []map[string]any{{"id": "r0", "type": "A", "name": host, "content": "192.0.2.1"}}
+			})
+		}
+		return run(ctx, name, args...)
+	}
+	if err := f.env.Setup(t.Context()); !errors.Is(err, ErrStopped) { // Enter did not help, then the input ends
 		t.Fatalf("got %v\n%s", err, f.out)
 	}
-	f.shows("A DNS record (A) already uses " + host)
+	f.closed()
+	f.shows("A DNS record (A) already uses " + host + ". bear-bridge did not create it and leaves it alone.")
 	f.api.Edit(func() {
 		if len(f.api.Records) != 1 || f.api.Records[0]["content"] != "192.0.2.1" {
 			t.Errorf("records: %v", f.api.Records)
 		}
 		f.api.Records = nil
 	})
-	if f.loaded["bear-bridge.server"] {
-		t.Error("installed although setup stopped")
-	}
-	f.setup("", host, email, "", cftest.Token) // goes on where it stopped
+	f.setup(keepAll...) // goes on where it stopped
+	f.shows("Done.")
 	f.api.Edit(func() {
-		if len(f.api.Apps) != 1 || len(f.api.Tunnels) != 1 {
-			t.Errorf("made twice: %v %v", f.api.Apps, f.api.Tunnels)
+		if len(f.api.Apps) != 1 || len(f.api.Tunnels) != 1 || len(f.api.Services) != 1 || len(f.api.Scripts) != 1 {
+			t.Errorf("made twice: %v", f.api.Apps)
 		}
 	})
 }
 
 func TestSetupGuidesThroughProblems(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.noBear = true
+	// Only Bear in an app can be started.
+	cli := filepath.Join(t.TempDir(), "Bear.app", "Contents", "MacOS", "bearcli")
+	if err := os.MkdirAll(filepath.Dir(cli), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(f.bear.Path, cli); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.env.Dir.Save(config.Config{BearCLI: cli}); err != nil {
+		t.Fatal(err)
+	}
+	f.sleeps = "10"
 	f.api.Edit(func() { f.api.ZeroTrust = false })
 	f.env.OpenURL = func(u string) error {
 		if strings.Contains(u, "one.dash") {
 			f.api.Edit(func() { f.api.ZeroTrust = true })
 		}
-		return nil
+		return f.browse(u)
 	}
-	f.setup("", "https://bear.example.com", "example.com", host, "not an address", email, "0", "ten", "7", cftest.Token, "")
+	f.setup("", "", "", "9", "2", "My Notes", "a.b", host, "not an address", email, "0", "ten", "7")
 	f.record("setup-with-problems.txt")
-	f.shows("such as bear.example.com", "That is not an email address", "Enter a number from 1 to 365", "Zero Trust is not switched on", "Zero Trust is on")
+	f.shows("goes to sleep after 10 minutes", "Enter a number from 1 to 2", "Use small letters, digits and hyphens", "exactly one level below example.com",
+		"That is not an email address", "Enter a number from 1 to 365", "Zero Trust is not switched on", "Zero Trust is on", "Done.")
 	if !slices.ContainsFunc(f.ran, func(s string) bool { return strings.HasPrefix(s, "open -g -j -a ") }) {
 		t.Errorf("Bear was not started in the background: %v", f.ran)
 	}
 	if got := f.config().SessionDays; got != 7 {
 		t.Errorf("session days: %d", got)
 	}
+}
+
+func TestSetupWithAPIToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.setup(withToken...)
+	f.record("setup-api-token.txt")
+	f.showsPermissions(SetupPermissions)
+	f.shows("Done.", "You can delete the Cloudflare API token now.")
+	if !slices.Equal(f.opened, []string{"https://dash.cloudflare.com/profile/api-tokens"}) {
+		t.Errorf("opened %v", f.opened)
+	}
+	f.checkSecrets()
+
+	// Without the permissions for a domain there is still the free address.
+	f = newFixture(t)
+	f.api.Edit(func() { f.api.Fail["GET /zones"] = 403 })
+	f.setup("", "2", cftest.Token, "", "", "", "")
+	f.shows("Done.", "https://"+free+"/mcp")
 
 	f = newFixture(t)
-	f.answer("", host, email, "", "wrong-token")
+	f.answer("", "2", "wrong-token")
 	if err := f.env.Setup(t.Context()); err == nil || !strings.Contains(err.Error(), "listed permissions") || strings.Contains(err.Error(), "wrong-token") {
 		t.Errorf("wrong token: %v", err)
-	}
-	f.answer("", "bear.example.net", email, "", cftest.Token)
-	if err := f.env.Setup(t.Context()); err == nil || !strings.Contains(err.Error(), "add the domain") {
-		t.Errorf("unknown domain: %v", err)
-	}
-	f.answer("", "a.b.example.com", email, "", cftest.Token)
-	if err := f.env.Setup(t.Context()); err == nil || !strings.Contains(err.Error(), "one level below") {
-		t.Errorf("too deep: %v", err)
 	}
 	if w := f.api.Writes(); len(w) != 0 {
 		t.Errorf("changes: %v", w)
@@ -715,20 +896,21 @@ func TestSetupGuidesThroughProblems(t *testing.T) {
 }
 
 func TestTokenAddAndRemove(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.setup("", host, email, "", cftest.Token)
-	f.answer("My Bot", "my-bot", cftest.Token)
+	f.setup(onOwnDomain...)
+	f.answer("My Bot", "my-bot", "2", cftest.Token)
 	if err := f.env.TokenAdd(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
 	f.record("token-add.txt")
-	f.shows("CF-Access-Client-Id\n    made-up-client-1.access\n", "CF-Access-Client-Secret\n    "+cftest.Secret+"\n", "https://"+host+"/mcp", "Use small letters")
+	f.shows("CF-Access-Client-Id\n    made-up-client-", "CF-Access-Client-Secret\n    "+cftest.Secret+"\n", "https://"+host+"/mcp", "Use small letters")
 	f.showsPermissions(TokenPermissions)
 	if n := strings.Count(f.out.String(), cftest.Secret); n != 1 {
 		t.Errorf("secret shown %d times", n)
 	}
 	c := f.config()
-	if len(c.ServiceTokens) != 1 || c.ServiceTokens[0].Name != "my-bot" || c.ServiceTokens[0].ClientID != "made-up-client-1.access" || time.Until(c.ServiceTokens[0].Expires) < 364*24*time.Hour {
+	if len(c.ServiceTokens) != 1 || c.ServiceTokens[0].Name != "my-bot" || !strings.HasPrefix(c.ServiceTokens[0].ClientID, "made-up-client-") || time.Until(c.ServiceTokens[0].Expires) < 364*24*time.Hour {
 		t.Errorf("config: %+v", c.ServiceTokens)
 	}
 	if data, _ := os.ReadFile(f.env.Dir.Config()); bytes.Contains(data, []byte(cftest.Secret)) {
@@ -750,12 +932,12 @@ func TestTokenAddAndRemove(t *testing.T) {
 
 	// Setup keeps the bot.
 	f.api.Writes()
-	f.setup("", "", "", cftest.Token)
-	if w := f.api.Writes(); len(w) != 0 || len(f.config().ServiceTokens) != 1 {
+	f.setup(keepAll...)
+	if w := f.wrote(); len(w) != 0 || len(f.config().ServiceTokens) != 1 {
 		t.Errorf("setup after token add: %v", w)
 	}
 
-	f.answer(cftest.Token)
+	f.answer("")
 	if err := f.env.TokenRemove(t.Context(), "my-bot"); err != nil {
 		t.Fatal(err)
 	}
@@ -770,10 +952,11 @@ func TestTokenAddAndRemove(t *testing.T) {
 }
 
 func TestTokenAddCleansUpAfterAFailure(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	f.setup("", host, email, "", cftest.Token)
+	f.setup(onOwnDomain...)
 	f.api.Edit(func() { f.api.Fail["POST /policies"] = 403 })
-	f.answer(cftest.Token)
+	f.answer("")
 	if err := f.env.TokenAdd(t.Context(), "my-bot"); err == nil {
 		t.Fatal("no error")
 	}
@@ -791,6 +974,7 @@ func TestTokenAddCleansUpAfterAFailure(t *testing.T) {
 }
 
 func TestDoctor(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.answer()
 	if err := f.env.Doctor(t.Context(), false); !errors.Is(err, ErrProblems) {
@@ -798,13 +982,18 @@ func TestDoctor(t *testing.T) {
 	}
 	f.shows("✗ Settings", "bear-bridge setup")
 
-	f.setup("", host, email, "", cftest.Token)
-	f.answer(cftest.Token)
-	if err := f.env.TokenAdd(t.Context(), "my-bot"); err != nil {
-		t.Fatal(err)
+	healthy := func(t *testing.T) *fixture {
+		f := newFixture(t)
+		f.setup(onOwnDomain...)
+		f.answer("")
+		if err := f.env.TokenAdd(t.Context(), "my-bot"); err != nil {
+			t.Fatal(err)
+		}
+		f.api.Writes()
+		return f
 	}
-	f.api.Writes()
-	f.answer(cftest.Token)
+	f = healthy(t)
+	f.answer("")
 	if err := f.env.Doctor(t.Context(), true); err != nil {
 		t.Errorf("healthy: %v\n%s", err, f.out)
 	}
@@ -815,14 +1004,26 @@ func TestDoctor(t *testing.T) {
 		breakIt func()
 		want    string
 	}{
-		"Bear not running":    {func() { f.noBear = true }, "✗ Bear is running"},
-		"job missing":         {func() { delete(f.loaded, "bear-bridge.tunnel") }, "✗ Background job: the tunnel"},
-		"old version running": {func() { f.running = "1.0.0" }, "bear-bridge restart"},
-		"readable secrets":    {func() { os.Chmod(f.env.Dir.TunnelToken(), 0o644) }, "✗ Secrets"},
-		"guide in the trash":  {func() { n := f.bear.Get(f.config().GuideNoteID); n.Location = "trash"; f.bear.Put(n) }, "✗ The Agent guide"},
-		"history damaged":     {func() { os.RemoveAll(filepath.Join(f.env.Dir.History(), ".git")) }, "✗ History"},
-		"login switched off":  {func() { f.api.Edit(func() { f.api.Apps = nil }) }, "does not ask for a login"},
-		"no noindex rule":     {func() { f.api.Edit(func() { f.api.Ruleset = nil }) }, "✗ Cloudflare: search engines"},
+		"Bear not running":      {func() { f.noBear = true }, "✗ Bear is running"},
+		"job missing":           {func() { delete(f.loaded, "bear-bridge.tunnel") }, "✗ Background job: the tunnel"},
+		"old version running":   {func() { f.running = "1.0.0" }, "bear-bridge restart"},
+		"readable secrets":      {func() { os.Chmod(f.env.Dir.TunnelToken(), 0o644) }, "✗ Secrets"},
+		"guide in the trash":    {func() { n := f.bear.Get(f.config().GuideNoteID); n.Location = "trash"; f.bear.Put(n) }, "✗ The Agent guide"},
+		"history damaged":       {func() { os.RemoveAll(filepath.Join(f.env.Dir.History(), "versions")) }, "✗ History"},
+		"login switched off":    {func() { f.api.Edit(func() { f.api.Apps = nil }) }, "does not ask for a login"},
+		"line points elsewhere": {func() { f.api.Edit(func() { f.api.Services[0]["http_port"] = float64(1) }) }, "✗ Cloudflare: private line"},
+		"tunnel is public": {func() {
+			f.api.Edit(func() {
+				f.api.Configs[f.config().Cloudflare.TunnelID] = map[string]any{"config": map[string]any{"ingress": []any{map[string]any{"hostname": host, "service": "http://127.0.0.1:8377"}}}}
+			})
+		}, "the tunnel has an address of its own"},
+		"front door changed": {func() {
+			f.api.Edit(func() { f.api.Scripts["bear-bridge-bear-example-com"].Meta["tags"] = []any{"bear-bridge"} })
+		}, "✗ Cloudflare: front door"},
+		"second address":  {func() { f.api.Edit(func() { f.api.Scripts["bear-bridge-bear-example-com"].Enabled = true }) }, "✗ Cloudflare: address"},
+		"no route":        {func() { f.api.Edit(func() { f.api.Routes = nil }) }, "✗ Cloudflare: address"},
+		"no QUIC":         {func() { f.noUDP = true }, "allows outgoing UDP traffic to port 7844"},
+		"no noindex rule": {func() { f.api.Edit(func() { f.api.Ruleset = nil }) }, "the rule that keeps the address out of search engines"},
 		"policy added": {func() {
 			f.api.Edit(func() {
 				p := f.api.Policies
@@ -834,22 +1035,27 @@ func TestDoctor(t *testing.T) {
 		"token about to expire": {func() { c := f.config(); c.ServiceTokens[0].Expires = time.Now().Add(time.Hour); f.env.Dir.Save(c) }, "✗ Token my-bot"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			f = healthy(t)
 			tt.breakIt()
-			f.answer(cftest.Token)
+			f.answer("")
 			if err := f.env.Doctor(t.Context(), true); !errors.Is(err, ErrProblems) {
 				t.Errorf("not noticed: %v", err)
 			}
 			if !strings.Contains(f.out.String(), tt.want) {
 				t.Errorf("output lacks %q:\n%s", tt.want, f.out)
 			}
+			if w := f.api.Writes(); len(w) != 0 {
+				t.Errorf("doctor changed something: %v", w)
+			}
+			if f.api.Valid() != 0 {
+				t.Error("the sign-in still works")
+			}
 		})
-	}
-	if w := f.api.Writes(); len(w) != 0 {
-		t.Errorf("doctor changed something: %v", w)
 	}
 }
 
 func TestKeepBear(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	c := config.Config{}
 	if err := f.env.KeepBear(t.Context(), c); err != nil || len(f.ran) != 1 {
@@ -862,6 +1068,7 @@ func TestKeepBear(t *testing.T) {
 }
 
 func TestStablePath(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

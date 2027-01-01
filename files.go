@@ -9,6 +9,11 @@ import "embed"
 //go:embed agent-guide.md
 var AgentGuide string
 
+// Worker is the front door: the small program that setup puts at Cloudflare.
+//
+//go:embed worker/worker.js
+var Worker string
+
 // Deploy has the LaunchAgents.
 //
 //go:embed deploy/*.plist

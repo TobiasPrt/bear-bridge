@@ -58,23 +58,31 @@ type Fake struct {
 // New returns an empty fake Bear.
 func New(t *testing.T) *Fake {
 	t.Helper()
-	dir := t.TempDir()
-	f := &Fake{t: t, Path: filepath.Join(dir, "bearcli"), file: filepath.Join(dir, "state.json")}
-	self, err := os.Executable()
+	f, err := Install(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.t = t
+	return f
+}
+
+// Install puts a fake Bear into a folder, for a program that is not a test.
+func Install(dir string) (*Fake, error) {
+	f := &Fake{Path: filepath.Join(dir, "bearcli"), file: filepath.Join(dir, "state.json")}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
 	// The race detector otherwise sleeps a second at the end of each process.
 	script := fmt.Sprintf("#!/bin/sh\nGORACE=atexit_sleep_ms=0 %s='%s' exec '%s' \"$@\"\n", envState, f.file, self)
-	if err := os.WriteFile(f.Path, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return f
+	return f, os.WriteFile(f.Path, []byte(script), 0o700)
 }
 
 // Put adds or replaces notes, like an edit of the owner in the app.
 func (f *Fake) Put(notes ...Note) {
-	f.t.Helper()
+	if f.t != nil {
+		f.t.Helper()
+	}
 	update(f.file, func(d *db) {
 		for _, n := range notes {
 			if n.Location == "" {

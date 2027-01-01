@@ -2,10 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <!-- The tunnel: cloudflared, with its key read from a file that only the owner
-     can read. Its own config file keeps it away from ~/.cloudflared. -->
+     can read. Its own config file keeps it away from ~/.cloudflared. The front
+     door needs QUIC; without it, cloudflared would fall back to HTTP/2 when the
+     network is slow to start, and stay there. -->
 <dict>
 	<key>Label</key>
-	<string>bear-bridge.tunnel</string>
+	<string>{{.Label}}</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>{{.Cloudflared}}</string>
@@ -15,12 +17,23 @@
 		<string>--no-autoupdate</string>
 		<string>--loglevel</string>
 		<string>warn</string>
+{{- if .QUIC}}
+		<string>--protocol</string>
+		<string>quic</string>
+{{- end}}
 		<string>--metrics</string>
 		<string>{{.Metrics}}</string>
 		<string>run</string>
 		<string>--token-file</string>
 		<string>{{.TunnelToken}}</string>
 	</array>
+{{- if .Variables}}
+	<key>EnvironmentVariables</key>
+	<dict>{{range $name, $value := .Variables}}
+		<key>{{$name}}</key>
+		<string>{{$value}}</string>{{end}}
+	</dict>
+{{- end}}
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
