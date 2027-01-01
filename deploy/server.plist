@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- The bridge: answers the tunnel on a loopback address. -->
+<dict>
+	<key>Label</key>
+	<string>bear-bridge.server</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{.Bridge}}</string>
+		<string>--dir</string>
+		<string>{{.Dir}}</string>
+		<string>serve</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>{{.Path}}</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ExitTimeOut</key>
+	<integer>20</integer>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardErrorPath</key>
+	<string>{{.Logs}}/server-errors.log</string>
+</dict>
+</plist>

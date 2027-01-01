@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- The tunnel: cloudflared, with its key read from a file that only the owner
+     can read. Its own config file keeps it away from ~/.cloudflared. -->
+<dict>
+	<key>Label</key>
+	<string>bear-bridge.tunnel</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{.Cloudflared}}</string>
+		<string>tunnel</string>
+		<string>--config</string>
+		<string>{{.TunnelConfig}}</string>
+		<string>--no-autoupdate</string>
+		<string>--loglevel</string>
+		<string>warn</string>
+		<string>--metrics</string>
+		<string>{{.Metrics}}</string>
+		<string>run</string>
+		<string>--token-file</string>
+		<string>{{.TunnelToken}}</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardErrorPath</key>
+	<string>{{.Logs}}/tunnel.log</string>
+</dict>
+</plist>
