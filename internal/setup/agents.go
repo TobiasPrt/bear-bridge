@@ -11,8 +11,8 @@ import (
 	"text/template"
 	"time"
 
-	files "github.com/TobiasPrt/bear-cloud-mcp"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
+	files "github.com/TobiasPrt/bear-bridge"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
 )
 
 const (
@@ -92,14 +92,16 @@ func (e *Env) startAgent(ctx context.Context, label string) error {
 
 // Restart restarts everything, for example after an update.
 func (e *Env) Restart(ctx context.Context) error {
+	e.UI.Gap()
 	for _, a := range agents {
 		if _, err := os.Stat(e.agentFile(a.label)); err != nil {
 			return fmt.Errorf("%s is not installed, run \"bear-bridge setup\" first", a.label)
 		}
-		if err := e.startAgent(ctx, a.label); err != nil {
+		if err := e.waiting("Restart "+a.label, func() error { return e.startAgent(ctx, a.label) }); err != nil {
 			return err
 		}
-		e.done("%s restarted", a.label)
+		e.UI.Done("%s restarted (%s)", a.label, a.what)
 	}
+	e.UI.End()
 	return nil
 }

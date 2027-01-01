@@ -21,11 +21,33 @@ const (
 	phase       = "http_response_headers_transform"
 )
 
-// RedirectURIs are the addresses that hosted agents return to after sign-in.
+// RedirectURIs are the addresses that assistants return to after sign-in, as
+// their makers document them. Add one only with its source. An address may end
+// in /* for everything below it, which Cloudflare understands.
+//
+// Assistants that return to localhost need no entry. The Gemini app is left out
+// on purpose: it returns to oauth-redirect.googleusercontent.com, where other
+// developers can get addresses too. Owners who want it add it themselves.
 var RedirectURIs = []string{
+	// Claude: https://claude.com/docs/connectors/building/authentication
 	"https://claude.ai/api/mcp/auth_callback",
 	"https://claude.com/api/mcp/auth_callback",
+	// Grok: not in its docs, in use since the first release
 	"https://grok.com/connectors-oauth-exchange-code/",
+	// ChatGPT and its dots: https://developers.openai.com/plugins/build/auth
+	// The second one ends in an id that ChatGPT makes up for each connection.
+	"https://chatgpt.com/connector_platform_oauth_redirect",
+	"https://chatgpt.com/connector/oauth/*",
+	// Google Antigravity, here and as a remote agent: https://antigravity.google/docs/mcp
+	"https://antigravity.google/oauth-callback",
+	"https://antigravity.google.com/oauth/callback",
+	// Perplexity: https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors
+	"https://www.perplexity.ai/rest/connections/oauth_callback",
+	"https://enterprise.perplexity.ai/rest/connections/oauth_callback",
+	// Cursor: https://cursor.com/docs/mcp
+	"https://www.cursor.com/agents/mcp/oauth/callback",
+	// VS Code: https://code.visualstudio.com/api/extension-guides/ai/mcp
+	"https://vscode.dev/redirect",
 }
 
 func name(host string) string { return "bear-bridge " + host }

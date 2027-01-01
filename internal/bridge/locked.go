@@ -10,8 +10,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/bear"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/bear"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
 )
 
 // Bear shows the metadata of a locked note and refuses only its text. Agents

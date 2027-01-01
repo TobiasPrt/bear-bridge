@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,9 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/bear"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/cloudflare"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/bear"
+	"github.com/TobiasPrt/bear-bridge/internal/cloudflare"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/ui"
 )
 
 // Env is everything outside the program, so that tests can replace it.
@@ -26,7 +26,7 @@ type Env struct {
 	Guide   string // template of the guide note
 
 	In         *bufio.Reader
-	Out        io.Writer
+	UI         *ui.UI
 	ReadSecret func() (string, error) // without showing what is typed
 	OpenURL    func(string) error
 
@@ -54,7 +54,7 @@ func NewEnv(dir config.Dir, version, guide string) (*Env, error) {
 	}
 	e := &Env{
 		Dir: dir, Version: version, Guide: guide,
-		In: bufio.NewReader(os.Stdin), Out: os.Stdout,
+		In: bufio.NewReader(os.Stdin), UI: ui.New(os.Stdout),
 		API:  cloudflare.DefaultAPI,
 		HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -91,21 +91,33 @@ func stablePath(self string) string {
 	return filepath.Join(prefix, "opt", parts[0], parts[2])
 }
 
-func (e *Env) say(format string, args ...any)  { fmt.Fprintf(e.Out, format+"\n", args...) }
-func (e *Env) done(format string, args ...any) { e.say("  ✓ "+format, args...) }
-func (e *Env) warn(format string, args ...any) { e.say("  ! "+format, args...) }
+// short writes a path like the shell does, with ~ for the home folder.
+func short(path string) string {
+	home, err := os.UserHomeDir()
+	if rest, ok := strings.CutPrefix(path, home+"/"); ok && err == nil {
+		return "~/" + rest
+	}
+	return path
+}
 
 // ErrStopped means that the owner ended the dialog.
 var ErrStopped = errors.New("stopped; run the command again to go on")
 
+// waiting runs work and shows meanwhile that something is going on.
+func (e *Env) waiting(what string, work func() error) error {
+	defer e.UI.Wait(what)()
+	return work()
+}
+
 func (e *Env) ask(question, preset string) (string, error) {
-	if preset != "" {
-		question += " [" + preset + "]"
-	}
-	fmt.Fprint(e.Out, question+": ")
+	e.UI.Ask(question, preset)
+	return e.answer(preset)
+}
+
+func (e *Env) answer(preset string) (string, error) {
 	line, err := e.In.ReadString('\n')
 	if err != nil && line == "" {
-		e.say("")
+		e.UI.EndLine()
 		return "", ErrStopped
 	}
 	if line = strings.TrimSpace(line); line == "" {
@@ -125,43 +137,49 @@ func (e *Env) askUntil(question, preset string, check func(string) error) (strin
 		if err == nil {
 			return answer, nil
 		}
-		e.say("  %s", err)
+		e.UI.Invalid(err)
 	}
 }
 
 func (e *Env) pause(text string) error {
-	_, err := e.ask(text+" Then press Enter", "")
+	e.UI.Text("%s", text)
+	e.UI.Pause("Then press Enter")
+	_, err := e.answer("")
 	return err
 }
 
 func (e *Env) open(url string) {
-	e.say("  Opening %s", url)
+	e.UI.Text("Opening %s", url)
 	if err := e.OpenURL(url); err != nil {
-		e.say("  (That did not work. Open the address yourself.)")
+		e.UI.Warn("That did not work. Open the address yourself.")
 	}
 }
 
 // apiToken asks for the Cloudflare API token. It stays in memory only.
 func (e *Env) apiToken(name string, permissions []string) (*cloudflare.Client, error) {
-	e.say("")
-	e.say("This needs a Cloudflare API token. It is used now and not stored.")
-	e.say("  1. Create a custom token named %q on the page that opens.", name)
-	e.say("  2. Give it exactly these permissions:")
+	e.UI.Gap()
+	e.UI.Text("This needs a Cloudflare API token. It is used now and not stored.")
+	e.UI.Gap()
+	e.UI.Number(1, "Create a custom token named %q on the page that opens.", name)
+	e.UI.Number(2, "Give it exactly these permissions:")
+	var rows [][]string
 	for _, p := range permissions {
-		e.say("       %s", p)
+		rows = append(rows, strings.Split(p, " · "))
 	}
-	e.say("  3. Limit it to your account and your domain.")
-	e.say("  4. Under Token expiration, pick \"7 days\".")
+	e.UI.Table(rows)
+	e.UI.Number(3, "Limit it to your account and your domain.")
+	e.UI.Number(4, "Under Token expiration, pick \"7 days\".")
+	e.UI.Gap()
 	e.open("https://dash.cloudflare.com/profile/api-tokens")
 	for {
-		fmt.Fprint(e.Out, "Paste the token (it stays invisible): ")
+		e.UI.Ask("Paste the token (it stays invisible)", "")
 		token, err := e.ReadSecret()
-		e.say("")
+		e.UI.EndLine()
 		if err != nil {
 			return nil, ErrStopped
 		}
 		if token = strings.TrimSpace(token); token == "" || strings.ContainsAny(token, " \t\"'") {
-			e.say("  That is not a token.")
+			e.UI.Invalid(errors.New("That is not a token."))
 			continue
 		}
 		return &cloudflare.Client{API: e.API, Token: token, HTTP: e.HTTP}, nil

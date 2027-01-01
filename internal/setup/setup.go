@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/bridge"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/cloudflare"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/history"
+	"github.com/TobiasPrt/bear-bridge/internal/bridge"
+	"github.com/TobiasPrt/bear-bridge/internal/cloudflare"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/history"
 )
 
 const (
@@ -66,13 +66,12 @@ func (e *Env) Setup(ctx context.Context) error {
 		return err
 	}
 
-	e.say("bear-bridge %s: put your Bear notes online for your agents, behind a login.", e.Version)
+	e.UI.Title("bear-bridge", e.Version, "Put your Bear notes online for your agents, behind a login.")
 	if again {
-		e.say("There is a setup on this Mac already. Press Enter to keep a value.")
+		e.UI.Text("There is a setup on this Mac already. Press Enter to keep a value.")
 	}
 
-	e.say("")
-	e.say("Step 1 of 5: this Mac")
+	e.UI.Step(1, 5, "This Mac")
 	cloudflared, err := e.checkMac(ctx, c, again)
 	if err != nil {
 		return err
@@ -82,14 +81,12 @@ func (e *Env) Setup(ctx context.Context) error {
 		return err
 	}
 
-	e.say("")
-	e.say("Step 2 of 5: your choices")
+	e.UI.Step(2, 5, "Your choices")
 	if err := e.questions(&c); err != nil {
 		return err
 	}
 
-	e.say("")
-	e.say("Step 3 of 5: Cloudflare")
+	e.UI.Step(3, 5, "Cloudflare")
 	cf, err := e.apiToken("bear-bridge setup", SetupPermissions)
 	if err != nil {
 		return err
@@ -98,36 +95,35 @@ func (e *Env) Setup(ctx context.Context) error {
 		return err
 	}
 
-	e.say("")
-	e.say("Step 4 of 5: install on this Mac")
+	e.UI.Step(4, 5, "Install on this Mac")
 	if err := e.install(ctx, &c, cloudflared); err != nil {
 		return err
 	}
 
-	e.say("")
-	e.say("Step 5 of 5: try it")
+	e.UI.Step(5, 5, "Try it")
 	works := e.tryOut(ctx, c)
 
-	e.say("")
+	e.UI.Gap()
 	if err := errors.Join(e.taken(ctx, serverLabel, c.Listen), e.taken(ctx, tunnelLabel, c.TunnelMetrics)); err != nil {
-		e.say("Everything is installed, but another program took a port of bear-bridge meanwhile.")
-		e.say("Run this again, it picks a free port: bear-bridge setup")
+		e.UI.Strong("Everything is installed, but another program took a port of bear-bridge meanwhile.")
+		e.UI.Text("Run this again, it picks a free port: bear-bridge setup")
 	} else if !works {
-		e.say("Everything is installed, but the address does not answer as expected yet.")
-		e.say("Wait two minutes and run: bear-bridge doctor")
+		e.UI.Strong("Everything is installed, but the address does not answer as expected yet.")
+		e.UI.Text("Wait two minutes and run: bear-bridge doctor")
 	} else {
-		e.say("Done. Your notes are at this address:")
+		e.UI.Strong("Done. Your notes are at this address:")
 	}
-	e.say("")
-	e.say("    %s", address(c))
-	e.say("")
-	e.say("  Claude (web, phone):  Settings > Connectors > Add custom connector, paste the address")
-	e.say("  Claude Code:          claude mcp add --transport http bear %s", address(c))
-	e.say("  Grok (web, phone):    add a custom connector with the address")
-	e.say("  Unattended bots:      bear-bridge token add")
-	e.say("")
-	e.say("Next: edit the note \"Agent guide\" in Bear. Every agent gets its text.")
-	e.say("You can delete the Cloudflare API token now.")
+	e.UI.Gap()
+	e.UI.Copy("", address(c))
+	e.UI.Section("Connect your agents")
+	e.UI.Item("Claude (web, phone)", "Open Connectors, add a custom connector and paste the address")
+	e.UI.Copy("Claude Code", "claude mcp add --transport http bear "+address(c))
+	e.UI.Item("Grok (web, phone)", "Add a custom connector with the address")
+	e.UI.Copy("Unattended bots", "bear-bridge token add")
+	e.UI.Section("Next")
+	e.UI.Text("Edit the note \"Agent guide\" in Bear. Every agent gets its text.")
+	e.UI.Text("You can delete the Cloudflare API token now.")
+	e.UI.End()
 	return nil
 }
 
@@ -139,15 +135,15 @@ func (e *Env) checkMac(ctx context.Context, c config.Config, again bool) (cloudf
 		if _, err := os.Stat(c.CLI()); err == nil {
 			break
 		}
-		e.say("  Bear is not installed on this Mac (version 3.0.8 or newer is needed).")
+		e.UI.Warn("Bear is not installed on this Mac (version 3.0.8 or newer is needed).")
 		e.open("https://apps.apple.com/app/bear-markdown-notes/id1091189122")
-		if err := e.pause("  Install Bear and open it once."); err != nil {
+		if err := e.pause("Install Bear and open it once."); err != nil {
 			return "", err
 		}
 	}
 	if !again {
-		e.say("  Check in Bear's settings: Bear Pro is active, iCloud sync is on, and the app lock is off.")
-		if err := e.pause("  Without these, agents see old notes or none."); err != nil {
+		e.UI.Text("Check in Bear's settings: Bear Pro is active, iCloud sync is on, and the app lock is off.")
+		if err := e.pause("Without these, agents see old notes or none."); err != nil {
 			return "", err
 		}
 	}
@@ -155,24 +151,24 @@ func (e *Env) checkMac(ctx context.Context, c config.Config, again bool) (cloudf
 		return "", err
 	}
 	for {
-		err := e.readBear(ctx, c)
+		err := e.waiting("Read from Bear", func() error { return e.readBear(ctx, c) })
 		if err == nil {
 			break
 		}
-		e.say("  Bear does not let its notes be read: %s", err)
-		if err := e.pause("  Open Bear, switch its app lock off and update it."); err != nil {
+		e.UI.Warn("Bear does not let its notes be read: %s", err)
+		if err := e.pause("Open Bear, switch its app lock off and update it."); err != nil {
 			return "", err
 		}
 	}
-	e.done("Bear is running and can be read")
+	e.UI.Done("Bear is running and can be read")
 	if cloudflared, err = e.Look("cloudflared"); err != nil {
 		return "", errors.New("cloudflared is not installed, run: brew install cloudflared")
 	}
-	e.done("cloudflared is installed")
+	e.UI.Done("cloudflared is installed")
 	if _, err := e.Run(ctx, "git", "--version"); err != nil {
 		return "", errors.New("git is not installed, run: xcode-select --install")
 	}
-	e.done("git is installed")
+	e.UI.Done("git is installed")
 	return cloudflared, nil
 }
 
@@ -242,7 +238,9 @@ func (e *Env) questions(c *config.Config) error {
 // cloudflare creates everything at Cloudflare. The login comes before the DNS
 // record, so that the address is never reachable without it.
 func (e *Env) cloudflare(ctx context.Context, cf *cloudflare.Client, c *config.Config) error {
+	stop := e.UI.Wait("Find the domain")
 	zone, err := cf.FindZone(ctx, c.Host)
+	stop()
 	if errors.Is(err, cloudflare.ErrNoZone) {
 		return fmt.Errorf("%w: add the domain to Cloudflare first, or let the token cover it", err)
 	}
@@ -257,34 +255,36 @@ func (e *Env) cloudflare(ctx context.Context, cf *cloudflare.Client, c *config.C
 	}
 	c.Cloudflare.AccountID, c.Cloudflare.ZoneID = zone.AccountID, zone.ID
 	account := zone.AccountID
-	e.done("Domain %s found", zone.Name)
+	e.UI.Done("Domain %s found", zone.Name)
 
 	for {
+		stop := e.UI.Wait("Look for Zero Trust")
 		c.TeamDomain, err = cf.TeamDomain(ctx, account)
+		stop()
 		if !errors.Is(err, cloudflare.ErrNoOrganization) {
 			break
 		}
-		e.say("  Zero Trust is not switched on for this Cloudflare account. The free plan is enough.")
+		e.UI.Warn("Zero Trust is not switched on for this Cloudflare account. The free plan is enough.")
 		e.open("https://one.dash.cloudflare.com/")
-		if err := e.pause("  Choose a team name and the Free plan there."); err != nil {
+		if err := e.pause("Choose a team name and the Free plan there."); err != nil {
 			return err
 		}
 	}
 	if err != nil {
 		return explain("Zero Trust", err)
 	}
-	e.done("Zero Trust is on")
+	e.UI.Done("Zero Trust is on")
 
 	// step runs one Ensure function and says what it did. When something else
 	// uses the address, the owner decides: bear-bridge never replaces it.
 	step := func(what string, run func() error) error {
 		for {
 			before := cf.Changes
-			err := run()
+			err := e.waiting(what, run)
 			var conflict *cloudflare.Conflict
 			if errors.As(err, &conflict) {
-				e.say("  %s %s. bear-bridge did not create it and leaves it alone.", upper(conflict.What), "already uses "+c.Host)
-				if err := e.pause("  Delete it in the Cloudflare dashboard, or stop with Ctrl-C and choose another address."); err != nil {
+				e.UI.Warn("%s %s. bear-bridge did not create it and leaves it alone.", upper(conflict.What), "already uses "+c.Host)
+				if err := e.pause("Delete it in the Cloudflare dashboard, or stop with Ctrl-C and choose another address."); err != nil {
 					return err
 				}
 				continue
@@ -293,9 +293,9 @@ func (e *Env) cloudflare(ctx context.Context, cf *cloudflare.Client, c *config.C
 				return explain(what, err)
 			}
 			if cf.Changes > before {
-				e.done("%s: set up", what)
+				e.UI.Done("%s: set up", what)
 			} else {
-				e.done("%s: already right", what)
+				e.UI.Done("%s: already right", what)
 			}
 			return nil
 		}
@@ -330,15 +330,17 @@ func (e *Env) cloudflare(ctx context.Context, cf *cloudflare.Client, c *config.C
 	}
 	c.Cloudflare.TunnelID = tunnel
 	for _, p := range others {
-		e.warn("The Access policy %q is not from bear-bridge. It may let others in; check it in the dashboard.", p)
+		e.UI.Warn("The Access policy %q is not from bear-bridge. It may let others in; check it in the dashboard.", p)
 	}
 	for _, t := range c.ServiceTokens {
 		if err := cf.EnsureToken(ctx, account, c.Cloudflare.AppID, t.Name, t.ID); err != nil {
-			e.warn("The token %q could not be checked. If its bot is refused, run: bear-bridge token remove %s, then add it again.", t.Name, t.Name)
+			e.UI.Warn("The token %q could not be checked. If its bot is refused, run: bear-bridge token remove %s, then add it again.", t.Name, t.Name)
 		}
 	}
 
+	stop = e.UI.Wait("Get the key of the tunnel")
 	key, err := cf.TunnelToken(ctx, account, tunnel)
+	stop()
 	if err != nil {
 		return explain("Tunnel key", err)
 	}
@@ -348,14 +350,16 @@ func (e *Env) cloudflare(ctx context.Context, cf *cloudflare.Client, c *config.C
 func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
 func (e *Env) install(ctx context.Context, c *config.Config, cloudflared string) error {
+	stop := e.UI.Wait("Note \"Agent guide\"")
 	made, err := e.ensureGuide(ctx, c)
+	stop()
 	if err != nil {
 		return err
 	}
 	if made {
-		e.done("Note \"Agent guide\" created in Bear")
+		e.UI.Done("Note \"Agent guide\" created in Bear")
 	} else {
-		e.done("Note \"Agent guide\" is there")
+		e.UI.Done("Note \"Agent guide\" is there")
 	}
 	if err := e.Dir.Save(*c); err != nil {
 		return err
@@ -363,7 +367,7 @@ func (e *Env) install(ctx context.Context, c *config.Config, cloudflared string)
 	if _, err := e.Dir.Load(); err != nil {
 		return err
 	}
-	e.done("Settings saved in %s", e.Dir.Config())
+	e.UI.Done("Settings saved in %s", short(e.Dir.Config()))
 	if err := (history.Store{Dir: e.Dir.History()}).Init(ctx); err != nil {
 		return err
 	}
@@ -371,10 +375,11 @@ func (e *Env) install(ctx context.Context, c *config.Config, cloudflared string)
 	if err := e.Dir.WriteSecret(e.Dir.TunnelConfig(), []byte("# Written by bear-bridge. The tunnel's settings are at Cloudflare.\nno-autoupdate: true\n")); err != nil {
 		return err
 	}
-	if err := e.installAgents(ctx, *c, cloudflared); err != nil {
+	err = e.waiting("Start bridge, tunnel and Bear", func() error { return e.installAgents(ctx, *c, cloudflared) })
+	if err != nil {
 		return err
 	}
-	e.done("Bridge, tunnel and Bear start by themselves from now on")
+	e.UI.Done("Bridge, tunnel and Bear start by themselves from now on")
 	return nil
 }
 
@@ -390,7 +395,7 @@ func (e *Env) ensureGuide(ctx context.Context, c *config.Config) (made bool, err
 		if n, err := s.Get(ctx, c.GuideNoteID, ""); err == nil && n.Location == "notes" {
 			return false, nil
 		}
-		e.warn("The old guide note is in the trash, hidden or gone. A new one is created.")
+		e.UI.Warn("The old guide note is in the trash, hidden or gone. A new one is created.")
 	}
 	var note struct{ ID string }
 	if err := s.Do(ctx, "create_note", map[string]any{"content": e.Guide}, &note); err != nil {
@@ -416,18 +421,20 @@ func (e *Env) tryOut(ctx context.Context, c config.Config) bool {
 		{"The address answers and asks for a login", 60, public},
 	} {
 		var err error
+		stop := e.UI.Wait(p.what)
 		for range p.tries {
 			if err = p.check(); err == nil {
 				break
 			}
 			e.Sleep(2 * time.Second)
 		}
+		stop()
 		if err != nil {
 			ok = false
-			e.warn("%s: %s", p.what, strings.ReplaceAll(err.Error(), "\n", "; "))
+			e.UI.Warn("%s: %s", p.what, strings.ReplaceAll(err.Error(), "\n", "; "))
 			continue
 		}
-		e.done("%s", p.what)
+		e.UI.Done("%s", p.what)
 	}
 	return ok
 }

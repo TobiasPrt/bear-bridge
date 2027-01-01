@@ -1,0 +1,17 @@
+name: Suggest something
+description: An idea for bear-bridge
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: Describe the situation, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+    validations:
+      required: false

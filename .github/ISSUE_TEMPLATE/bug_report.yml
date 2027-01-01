@@ -1,0 +1,48 @@
+name: Something does not work
+description: Report a bug in bear-bridge
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out note text, tokens, your address and your email address. Everybody can read this.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What does the doctor say?
+      description: Run `bear-bridge doctor` and paste its output. Replace your address with bear.example.com.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agent is it about?
+      options:
+        - None, it is about setup or another command
+        - Claude (web, desktop or phone)
+        - Claude Code
+        - Grok Bot
+        - Grok (web or phone)
+        - ChatGPT
+        - Gemini
+        - Google Antigravity
+        - A bot with a token
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The versions of bear-bridge (`bear-bridge version`), Bear and macOS.
+      placeholder: bear-bridge 0.2.0, Bear 3.0.8, macOS 27.3
+    validations:
+      required: true

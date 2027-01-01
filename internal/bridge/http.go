@@ -16,8 +16,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/access"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/access"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
 )
 
 const (

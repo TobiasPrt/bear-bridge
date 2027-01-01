@@ -20,12 +20,12 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/access"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/access/accesstest"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/bear/beartest"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/bridge"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/history"
+	"github.com/TobiasPrt/bear-bridge/internal/access"
+	"github.com/TobiasPrt/bear-bridge/internal/access/accesstest"
+	"github.com/TobiasPrt/bear-bridge/internal/bear/beartest"
+	"github.com/TobiasPrt/bear-bridge/internal/bridge"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/history"
 )
 
 func TestMain(m *testing.M) {

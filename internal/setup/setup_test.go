@@ -8,19 +8,23 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/bear/beartest"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/bridge"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/cloudflare/cftest"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/bear/beartest"
+	"github.com/TobiasPrt/bear-bridge/internal/bridge"
+	"github.com/TobiasPrt/bear-bridge/internal/cloudflare"
+	"github.com/TobiasPrt/bear-bridge/internal/cloudflare/cftest"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/ui"
 )
 
 func TestMain(m *testing.M) {
@@ -54,7 +58,7 @@ func newFixture(t *testing.T) *fixture {
 		foreign: map[string]bool{}, ports: map[string]string{}}
 	f.env = &Env{
 		Dir: config.Dir(filepath.Join(t.TempDir(), "Application Support")), Version: "1.2.3", Guide: "# Agent guide\n\nTemplate.",
-		Out: f.out, OpenURL: func(u string) error { f.opened = append(f.opened, u); return nil },
+		UI: ui.Plain(f.out), OpenURL: func(u string) error { f.opened = append(f.opened, u); return nil },
 		API: f.api.URL, HTTP: &http.Client{Transport: f, CheckRedirect: noRedirect},
 		Run: f.run, Look: func(string) (string, error) { return "/opt/homebrew/bin/cloudflared", nil },
 		InUse: func(addr string) bool { return f.holder(addr) != "" },
@@ -242,6 +246,20 @@ func (f *fixture) shows(want ...string) {
 	}
 }
 
+// showsPermissions looks for each permission on a line of its own, in columns.
+func (f *fixture) showsPermissions(list []string) {
+	f.t.Helper()
+	var lines []string
+	for line := range strings.Lines(f.out.String()) {
+		lines = append(lines, strings.Join(strings.Fields(line), " "))
+	}
+	for _, p := range list {
+		if !slices.Contains(lines, strings.ReplaceAll(p, " · ", " ")) {
+			f.t.Errorf("output lacks the permission %q:\n%s", p, f.out)
+		}
+	}
+}
+
 func TestSetup(t *testing.T) {
 	f := newFixture(t)
 	f.api.Edit(func() { // the owner's own rule must survive
@@ -250,16 +268,18 @@ func TestSetup(t *testing.T) {
 	f.setup("", host, email, "", cftest.Token)
 	f.record("setup-first-run.txt")
 	f.shows("https://"+host+"/mcp", "Done.", "Days until you have to sign in again (such as 30 or 180) [30]")
-	for _, p := range SetupPermissions {
-		f.shows(p)
-	}
+	f.showsPermissions(SetupPermissions)
 
 	var want map[string]any
 	if err := json.Unmarshal([]byte(`{
 		"name": "bear-bridge bear.example.com", "type": "self_hosted", "domain": "bear.example.com",
 		"oauth_configuration": {"enabled": true,
 			"dynamic_client_registration": {"enabled": true, "allow_any_on_localhost": true, "allow_any_on_loopback": true, "allowed_uris": [
-				"https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback", "https://grok.com/connectors-oauth-exchange-code/"]},
+				"https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback", "https://grok.com/connectors-oauth-exchange-code/",
+				"https://chatgpt.com/connector_platform_oauth_redirect", "https://chatgpt.com/connector/oauth/*",
+				"https://antigravity.google/oauth-callback", "https://antigravity.google.com/oauth/callback",
+				"https://www.perplexity.ai/rest/connections/oauth_callback", "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
+				"https://www.cursor.com/agents/mcp/oauth/callback", "https://vscode.dev/redirect"]},
 			"grant": {"session_duration": "720h", "access_token_lifetime": "15m"}}}`), &want); err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +478,7 @@ func TestSetupRepairs(t *testing.T) {
 	f.api.Edit(func() {
 		app := f.api.Apps[0]
 		uris := app["oauth_configuration"].(map[string]any)["dynamic_client_registration"].(map[string]any)["allowed_uris"].([]any)
-		if len(uris) != 4 || uris[0] != "https://bot.example.com/callback" || app["logo_url"] != "https://example.com/logo.png" {
+		if len(uris) != 1+len(cloudflare.RedirectURIs) || uris[0] != "https://bot.example.com/callback" || app["logo_url"] != "https://example.com/logo.png" {
 			t.Errorf("the owner's own settings were lost: %v %v", uris, app["logo_url"])
 		}
 		if got := mustJSON(f.api.Policies[app["id"].(string)]); strings.Contains(got, "everyone") || !strings.Contains(got, "country_code") {
@@ -467,6 +487,64 @@ func TestSetupRepairs(t *testing.T) {
 	})
 	if strings.Contains(f.snapshot(), "127.0.0.1:1\"") {
 		t.Error("the tunnel was not repaired")
+	}
+}
+
+// Who installed an older version gets the new return addresses with the next
+// run of setup. What the owner added stays, and nothing is listed twice.
+func TestSetupAddsReturnAddresses(t *testing.T) {
+	f := newFixture(t)
+	f.setup("", host, email, "", cftest.Token)
+	registration := func() map[string]any {
+		return f.api.Apps[0]["oauth_configuration"].(map[string]any)["dynamic_client_registration"].(map[string]any)
+	}
+	old := []any{
+		"https://claude.ai/api/mcp/auth_callback", "https://bot.example.com/callback",
+		"https://claude.com/api/mcp/auth_callback", "https://grok.com/connectors-oauth-exchange-code/",
+	}
+	f.api.Edit(func() { registration()["allowed_uris"] = old })
+	f.api.Writes()
+	f.answer(cftest.Token)
+	if err := f.env.Doctor(t.Context(), true); !errors.Is(err, ErrProblems) {
+		t.Errorf("doctor does not see that addresses are missing: %v", err)
+	}
+	f.setup("", "", "", cftest.Token)
+	if w := f.api.Writes(); len(w) != 1 {
+		t.Errorf("writes: %v", w)
+	}
+	f.api.Edit(func() {
+		uris := registration()["allowed_uris"].([]any)
+		if len(uris) != 1+len(cloudflare.RedirectURIs) || !reflect.DeepEqual(uris[:len(old)], old) {
+			t.Errorf("addresses: %v", uris)
+		}
+		for _, want := range cloudflare.RedirectURIs {
+			if n := strings.Count(mustJSON(uris), mustJSON(want)); n != 1 {
+				t.Errorf("%s is listed %d times", want, n)
+			}
+		}
+	})
+	f.setup("", "", "", cftest.Token)
+	if w := f.api.Writes(); len(w) != 0 {
+		t.Errorf("a further run changes something: %v", w)
+	}
+}
+
+// Only whole addresses of known hosts, and a wildcard only as the last part of
+// a path: anything wider would let others receive a sign-in.
+func TestReturnAddressesAreNarrow(t *testing.T) {
+	for _, s := range cloudflare.RedirectURIs {
+		u, err := url.Parse(s)
+		if err != nil || u.Scheme != "https" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || strings.Contains(u.Host, "*") {
+			t.Errorf("%s: %v", s, err)
+			continue
+		}
+		if strings.HasSuffix(u.Host, "googleusercontent.com") {
+			t.Errorf("%s: other developers can get addresses there", s)
+		}
+		path := strings.TrimSuffix(u.Path, "/*")
+		if len(path) < 2 || strings.Contains(path, "*") {
+			t.Errorf("%s is too wide", s)
+		}
 	}
 }
 
@@ -551,10 +629,8 @@ func TestTokenAddAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.record("token-add.txt")
-	f.shows("CF-Access-Client-Id:      made-up-client-1.access", "CF-Access-Client-Secret:  "+cftest.Secret, "https://"+host+"/mcp", "Use small letters")
-	for _, p := range TokenPermissions {
-		f.shows(p)
-	}
+	f.shows("CF-Access-Client-Id\n    made-up-client-1.access\n", "CF-Access-Client-Secret\n    "+cftest.Secret+"\n", "https://"+host+"/mcp", "Use small letters")
+	f.showsPermissions(TokenPermissions)
 	if n := strings.Count(f.out.String(), cftest.Secret); n != 1 {
 		t.Errorf("secret shown %d times", n)
 	}

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
 )
 
 // TokenPermissions is what the API token of "token add" and "token remove"
@@ -49,6 +49,8 @@ func (e *Env) TokenAdd(ctx context.Context, name string) error {
 		return err
 	}
 	account, app := c.Cloudflare.AccountID, c.Cloudflare.AppID
+	stop := e.UI.Wait("Create the token at Cloudflare")
+	defer stop()
 	t, err := cf.CreateToken(ctx, account, name)
 	if err != nil {
 		return explain("Service token", err)
@@ -61,19 +63,21 @@ func (e *Env) TokenAdd(ctx context.Context, name string) error {
 	if err != nil {
 		// A token that nobody has seen must not stay behind.
 		if gone := cf.RemoveToken(ctx, account, app, name, t.ID); gone != nil {
-			e.warn("A token \"bear-bridge %s\" is left at Cloudflare. Delete it under Zero Trust > Access controls > Service credentials.", name)
+			e.UI.Warn("A token \"bear-bridge %s\" is left at Cloudflare. Delete it under Zero Trust > Access controls > Service credentials.", name)
 		}
 		return explain("Access policy for the token", err)
 	}
-	e.done("%q may now use your notes until %s", name, t.ExpiresAt.Format("2 January 2006"))
-	e.say("")
-	e.say("Enter this in the bot. The secret is shown only now and opens all your notes, so keep it like a password.")
-	e.say("")
-	e.say("  Address:                  %s", address(c))
-	e.say("  CF-Access-Client-Id:      %s", t.ClientID)
-	e.say("  CF-Access-Client-Secret:  %s", t.ClientSecret)
-	e.say("")
-	e.say("The last two are HTTP headers. To shut the bot out again: bear-bridge token remove %s", name)
+	stop()
+	e.UI.Done("%q may now use your notes until %s", name, t.ExpiresAt.Format("2 January 2006"))
+	e.UI.Section("Enter this in the bot")
+	e.UI.Text("The secret is shown only now and opens all your notes, so keep it like a password.")
+	e.UI.Gap()
+	e.UI.Copy("Address", address(c))
+	e.UI.Copy("HTTP header CF-Access-Client-Id", t.ClientID)
+	e.UI.Copy("HTTP header CF-Access-Client-Secret", t.ClientSecret)
+	e.UI.Gap()
+	e.UI.Text("To shut the bot out again: bear-bridge token remove %s", name)
+	e.UI.End()
 	return nil
 }
 
@@ -96,15 +100,19 @@ func (e *Env) TokenRemove(ctx context.Context, name string) error {
 	if err := e.Dir.Save(c); err != nil {
 		return err
 	}
-	e.done("The bridge refuses %q from now on", name)
+	e.UI.Gap()
+	e.UI.Done("The bridge refuses %q from now on", name)
 	cf, err := e.apiToken("bear-bridge token", TokenPermissions)
 	if err == nil {
-		err = cf.RemoveToken(ctx, c.Cloudflare.AccountID, c.Cloudflare.AppID, name, t.ID)
+		err = e.waiting("Delete the token at Cloudflare", func() error {
+			return cf.RemoveToken(ctx, c.Cloudflare.AccountID, c.Cloudflare.AppID, name, t.ID)
+		})
 	}
 	if err != nil {
-		e.warn("The token is still at Cloudflare. Delete \"bear-bridge %s\" under Zero Trust > Access controls > Service credentials.", name)
+		e.UI.Warn("The token is still at Cloudflare. Delete \"bear-bridge %s\" under Zero Trust > Access controls > Service credentials.", name)
 		return explain("Service token", err)
 	}
-	e.done("Its token is deleted at Cloudflare")
+	e.UI.Done("Its token is deleted at Cloudflare")
+	e.UI.End()
 	return nil
 }

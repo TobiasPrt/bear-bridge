@@ -14,41 +14,46 @@ import (
 	"path/filepath"
 	"syscall"
 
-	files "github.com/TobiasPrt/bear-cloud-mcp"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/bridge"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/history"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/logfile"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/setup"
+	files "github.com/TobiasPrt/bear-bridge"
+	"github.com/TobiasPrt/bear-bridge/internal/bridge"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/history"
+	"github.com/TobiasPrt/bear-bridge/internal/logfile"
+	"github.com/TobiasPrt/bear-bridge/internal/setup"
+	"github.com/TobiasPrt/bear-bridge/internal/ui"
 )
 
 // version is set by the release build.
 var version = "dev"
 
-const usage = `bear-bridge puts your Bear notes online for your agents, behind a login.
-
-  bear-bridge setup                 install, or repair an installation
-  bear-bridge doctor [--cloudflare] check everything and say what to fix
-  bear-bridge token add [name]      let an unattended bot in
-  bear-bridge token remove <name>   shut a bot out
-  bear-bridge restart               restart, for example after an update
-  bear-bridge version
-
-Used by the background jobs:
-  bear-bridge serve                 run the bridge
-  bear-bridge keep-bear             start Bear hidden if it is not running
-
-  --dir <folder>                    use another folder for settings and history
-`
+// usage explains the commands.
+func usage(u *ui.UI) {
+	u.Title("bear-bridge", version, "Puts your Bear notes online for your agents, behind a login.")
+	u.Section("Commands")
+	u.Command("bear-bridge setup", "install, or repair an installation")
+	u.Command("bear-bridge doctor [--cloudflare]", "check everything and say what to fix")
+	u.Command("bear-bridge token add [name]", "let an unattended bot in")
+	u.Command("bear-bridge token remove <name>", "shut a bot out")
+	u.Command("bear-bridge restart", "restart, for example after an update")
+	u.Command("bear-bridge version", "show the version")
+	u.Section("Used by the background jobs")
+	u.Command("bear-bridge serve", "run the bridge")
+	u.Command("bear-bridge keep-bear", "start Bear hidden if it is not running")
+	u.Section("Option")
+	u.Command("--dir <folder>", "other folder for settings and history")
+	u.End()
+}
 
 func main() {
 	err := run(os.Args[1:])
 	switch {
 	case err == nil:
 	case errors.Is(err, flag.ErrHelp):
-		fmt.Print(usage)
+		usage(ui.New(os.Stdout))
 	default:
-		fmt.Fprintln(os.Stderr, "\nbear-bridge:", err)
+		u := ui.New(os.Stderr)
+		u.Error(err)
+		u.End()
 		os.Exit(1)
 	}
 }
