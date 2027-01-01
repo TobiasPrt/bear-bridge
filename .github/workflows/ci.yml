@@ -39,11 +39,13 @@ jobs:
         run: go test -race ./...
 
   # Publishes the version in Formula/bear-bridge.rb when GitHub does not have it
-  # yet. CONTRIBUTING.md explains it under "Releasing".
+  # yet. CONTRIBUTING.md explains it under "Releasing". The environment holds the
+  # key that signs the tag, for the main branch only.
   release:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'TobiasPrt/bear-bridge' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 10
     permissions:
       contents: write
@@ -53,10 +55,34 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # GitHub shows the tag as verified when the key and the email address
+      # belong to the same account.
+      - name: Set up signing
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          stop() {
+            echo "::error::$1 CONTRIBUTING.md says under \"Releasing\" how to replace the key."
+            exit 1
+          }
+          [ -n "$RELEASE_SIGNING_KEY" ] || stop "The secret RELEASE_SIGNING_KEY is missing in the environment \"release\"."
+          name=TobiasPrt
+          email=51203999+TobiasPrt@users.noreply.github.com
+          key=$RUNNER_TEMP/release-signing-key
+          umask 077
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          public=$(ssh-keygen -y -P "" -f "$key" 2>/dev/null) || stop "The secret RELEASE_SIGNING_KEY is not a private SSH key without a passphrase."
+          echo "$email $public" > "$key.signers"
+          git config user.name "$name"
+          git config user.email "$email"
+          git config gpg.format ssh
+          git config user.signingKey "$key"
+          git config gpg.ssh.allowedSignersFile "$key.signers"
       - name: Publish a new version
         run: go run ./scripts/release --publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/release-signing-key*

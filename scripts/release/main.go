@@ -4,8 +4,9 @@
 //	go run ./scripts/release            # show what would happen
 //	go run ./scripts/release --publish  # do it
 //
-// Only the release job in .github/workflows/ci.yml uses --publish. It does only
-// what is missing, so that it can run again after a failure.
+// Only the release job in .github/workflows/ci.yml uses --publish. It sets up
+// the key that signs the tag; without one, nothing is published. The program does
+// only what is missing, so that it can run again after a failure.
 package main
 
 import (
@@ -43,7 +44,13 @@ func release(root string, publish bool, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if !publish {
+	if publish {
+		// Also when there is nothing to release, so that a broken key is noticed
+		// before the day of a release.
+		if err := checkSigning(root); err != nil {
+			return err
+		}
+	} else {
 		fmt.Fprintf(out, "Dry run, nothing is changed.\n\n")
 		fmt.Fprintf(out, "===== Message of the tag %s =====\n%s\n", v.tag(), n.message())
 		fmt.Fprintf(out, "===== Title of the release =====\n%s\n\n", n.title)
@@ -123,16 +130,43 @@ func hasRelease(root string, v version) (bool, error) {
 	return err == nil, err
 }
 
-// pushTag creates an annotated tag on the current commit. Git would drop the
-// "##" lines of the message as comments without --cleanup=verbatim. The tag is
-// not on GitHub, so one with this name here is left from a failed run: --force
-// replaces it.
+// pushTag puts the signed tag of a version on GitHub.
 func pushTag(root string, n notes) error {
 	tag := n.version.tag()
-	if _, err := run(root, n.message(), "git", "tag", "--annotate", "--force", "--cleanup=verbatim", "--file=-", tag, "HEAD"); err != nil {
+	if err := signTag(root, tag, n.message()); err != nil {
 		return err
 	}
 	_, err := run(root, "", "git", "push", "origin", "refs/tags/"+tag)
+	return err
+}
+
+// signTag creates an annotated, signed tag on the current commit, here only, and
+// checks the signature. Git would drop the "##" lines of the message as comments
+// without --cleanup=verbatim. --force replaces what a failed run left.
+func signTag(root, tag, message string) error {
+	_, err := run(root, message, "git", "tag", "--sign", "--force", "--cleanup=verbatim", "--file=-", tag, "HEAD")
+	if err == nil {
+		_, err = run(root, "", "git", "verify-tag", tag)
+	}
+	if err != nil {
+		return fmt.Errorf("the tag cannot be signed, so nothing was published. CONTRIBUTING.md says under \"Releasing\" how to replace the key: %w", err)
+	}
+	return nil
+}
+
+// checkSigning signs a tag that is never pushed. It wants an SSH key: with
+// another setting, git could take a key that GitHub does not know.
+func checkSigning(root string) error {
+	format, _ := run(root, "", "git", "config", "gpg.format")
+	key, _ := run(root, "", "git", "config", "user.signingKey")
+	if strings.TrimSpace(format) != "ssh" || strings.TrimSpace(key) == "" {
+		return errors.New("signing is not set up, so nothing was published. Only the release job on GitHub publishes")
+	}
+	const tag = "signing-check"
+	if err := signTag(root, tag, "Is the key usable?\n"); err != nil {
+		return err
+	}
+	_, err := run(root, "", "git", "tag", "--delete", tag)
 	return err
 }
 

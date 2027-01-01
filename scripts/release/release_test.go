@@ -65,6 +65,7 @@ type project struct {
 	dir    string
 	remote string
 	gh     string // one file per release, and the calls
+	keys   string // the public key that signatures are checked with
 }
 
 const fakeGH = `#!/bin/sh
@@ -108,6 +109,7 @@ func newProject(t *testing.T) *project {
 		"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
 		"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
 		"GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
+		"SSH_AUTH_SOCK": "", // no keys of the real ssh-agent
 	} {
 		t.Setenv(k, v)
 	}
@@ -133,7 +135,35 @@ func newProject(t *testing.T) *project {
 `)
 	p.formula("1.1.0")
 	p.commit()
+	p.keys = filepath.Join(t.TempDir(), "keys")
+	p.sign(newKey(t))
 	return p
+}
+
+// newKey makes a throwaway key for signing.
+func newKey(t *testing.T) string {
+	t.Helper()
+	key := filepath.Join(t.TempDir(), "key")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "throwaway", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v\n%s", err, out)
+	}
+	return key
+}
+
+// sign sets signing up as the release job does, and makes this the one key that
+// is valid.
+func (p *project) sign(key string) {
+	p.t.Helper()
+	public, err := os.ReadFile(key + ".pub")
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	if err := os.WriteFile(p.keys, append([]byte("test@example.com "), public...), 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+	p.git("config", "gpg.format", "ssh")
+	p.git("config", "user.signingKey", key)
+	p.git("config", "gpg.ssh.allowedSignersFile", p.keys)
 }
 
 func (p *project) git(args ...string) string {
@@ -213,6 +243,11 @@ func (p *project) isPublished(latest bool) {
 	if kind != "tag" {
 		p.t.Errorf("the tag is a %q, not annotated", kind)
 	}
+	message, signature, _ := strings.Cut(message, "-----BEGIN SSH SIGNATURE-----\n")
+	if signature == "" {
+		p.t.Error("the tag is not signed")
+	}
+	p.git("--git-dir="+p.remote, "-c", "gpg.ssh.allowedSignersFile="+p.keys, "verify-tag", "v1.1.0")
 	if message != notes110 {
 		p.t.Errorf("message of the tag:\n%s", message)
 	}
@@ -279,7 +314,9 @@ func TestShallowCheckout(t *testing.T) {
 	p.commit()
 	shallow := t.TempDir()
 	p.git("clone", "--quiet", "--depth=1", "--branch=main", "file://"+p.remote, shallow)
+	key := strings.TrimSpace(p.git("config", "user.signingKey"))
 	p.dir = shallow
+	p.sign(key)
 	if _, err := p.release(true); err != nil {
 		t.Fatal(err)
 	}
@@ -301,6 +338,64 @@ func TestTagWithoutRelease(t *testing.T) {
 	}
 	if _, text, _ := p.published("v1.1.0"); !strings.Contains(text, "## What is new") {
 		t.Errorf("no release: %q", text)
+	}
+}
+
+// Without a good signature nothing is published, and a run with nothing to
+// release fails too.
+func TestSigningFails(t *testing.T) {
+	for name, c := range map[string]struct {
+		spoil func(p *project)
+		want  string
+	}{
+		"not set up": {func(p *project) { p.git("config", "--unset", "user.signingKey") }, "signing is not set up"},
+		"other kind": {func(p *project) { p.git("config", "gpg.format", "openpgp") }, "signing is not set up"},
+		"no key":     {func(p *project) { p.git("config", "user.signingKey", filepath.Join(p.gh, "none")) }, "cannot be signed"},
+		"broken key": {func(p *project) {
+			bad := filepath.Join(p.gh, "bad")
+			if err := os.WriteFile(bad, []byte("not a key\n"), 0o600); err != nil {
+				p.t.Fatal(err)
+			}
+			p.git("config", "user.signingKey", bad)
+		}, "cannot be signed"},
+		"another key": {func(p *project) { p.git("config", "user.signingKey", newKey(p.t)) }, "cannot be signed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProject(t)
+			key := strings.TrimSpace(p.git("config", "user.signingKey"))
+			c.spoil(p)
+			if _, err := p.release(true); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("got %v, want %q", err, c.want)
+			}
+			p.nothingPublished()
+
+			p.sign(key)
+			if _, err := p.release(true); err != nil {
+				t.Fatal(err)
+			}
+			p.isPublished(true)
+			c.spoil(p)
+			if _, err := p.release(true); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("nothing to release: got %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// The tag that tests the key stays here, and only for a moment.
+func TestSigningCheckLeavesNothing(t *testing.T) {
+	p := newProject(t)
+	if _, err := p.release(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.release(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(p.git("tag")); got != "v1.1.0" {
+		t.Errorf("tags here: %q", got)
+	}
+	if got := p.git("ls-remote", "--tags", "--refs", "origin"); strings.Count(got, "\n") != 1 || !strings.Contains(got, "refs/tags/v1.1.0") {
+		t.Errorf("tags on the remote: %q", got)
 	}
 }
 
