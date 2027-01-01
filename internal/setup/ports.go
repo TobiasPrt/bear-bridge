@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
 )
 
 // inUse dials first: that also finds a program that listens on all addresses,
@@ -65,7 +65,7 @@ func (e *Env) pickPorts(ctx context.Context, c *config.Config) error {
 		}
 		_, before, _ := net.SplitHostPort(*p.addr)
 		_, after, _ := net.SplitHostPort(free)
-		e.done("Port %s is used by another program, so the %s gets port %s", before, p.what, after)
+		e.UI.Done("Port %s is used by another program, so the %s gets port %s", before, p.what, after)
 		*p.addr = free
 	}
 	return nil

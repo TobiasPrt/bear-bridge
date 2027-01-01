@@ -9,8 +9,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/access"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/access/accesstest"
+	"github.com/TobiasPrt/bear-bridge/internal/access"
+	"github.com/TobiasPrt/bear-bridge/internal/access/accesstest"
 )
 
 func TestVerify(t *testing.T) {

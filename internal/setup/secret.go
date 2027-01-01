@@ -34,6 +34,7 @@ func readSecret(in *bufio.Reader) (string, error) {
 		select {
 		case <-stop:
 			_ = term.Restore(fd, before)
+			_, _ = os.Stdout.WriteString("\n")
 			os.Exit(130)
 		case <-finished:
 		}

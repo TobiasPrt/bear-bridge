@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/cloudflare/cftest"
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/config"
+	"github.com/TobiasPrt/bear-bridge/internal/cloudflare/cftest"
+	"github.com/TobiasPrt/bear-bridge/internal/config"
 )
 
 // usesPorts checks the config, both running jobs and the tunnel's target.

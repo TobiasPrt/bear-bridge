@@ -10,7 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/TobiasPrt/bear-cloud-mcp/internal/bear/beartest"
+	"github.com/TobiasPrt/bear-bridge/internal/bear/beartest"
 )
 
 const (

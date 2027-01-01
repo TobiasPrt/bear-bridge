@@ -1,9 +1,9 @@
 class BearBridge < Formula
   desc "Put your Bear notes online for your AI agents, behind a login and with undo"
-  homepage "https://github.com/TobiasPrt/bear-cloud-mcp"
-  url "https://github.com/TobiasPrt/bear-cloud-mcp.git", tag: "v0.1.2"
+  homepage "https://github.com/TobiasPrt/bear-bridge"
+  url "https://github.com/TobiasPrt/bear-bridge.git", tag: "v0.2.0"
   license "MIT"
-  head "https://github.com/TobiasPrt/bear-cloud-mcp.git", branch: "main"
+  head "https://github.com/TobiasPrt/bear-bridge.git", branch: "main"
 
   depends_on "go" => :build
   depends_on "cloudflared"

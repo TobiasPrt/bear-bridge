@@ -1,4 +1,4 @@
-module github.com/TobiasPrt/bear-cloud-mcp
+module github.com/TobiasPrt/bear-bridge
 
 go 1.27.0
 

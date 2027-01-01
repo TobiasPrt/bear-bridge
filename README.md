@@ -1,46 +1,109 @@
-# bear-bridge
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <img src="docs/assets/banner-light.svg" alt="bear-bridge, an MCP server for the notes app Bear" width="620">
+  </picture>
+</p>
 
-Use your [Bear](https://bear.app) notes from Claude, Claude Code, Grok and other AI agents, wherever they run.
+<p align="center">
+  <strong>Let Claude, ChatGPT, Gemini, Grok and your own bots work with your Bear notes, wherever you are.</strong>
+</p>
 
-Bear's own MCP server works only on the Mac it runs on. bear-bridge puts it online at an address of yours, behind a login, and saves every note before an agent changes it.
+<p align="center">
+  <a href="https://github.com/TobiasPrt/bear-bridge/actions/workflows/ci.yml"><img src="https://github.com/TobiasPrt/bear-bridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ca292d" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/runs_on-macOS-444444" alt="Runs on macOS">
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27-444444" alt="Go 1.27"></a>
+</p>
 
-**Unofficial. Not affiliated with Bear or Shiny Frog. Use at your own risk, and read [the risks](#risks) first.**
+<p align="center">
+  <a href="#quick-start">Quick&nbsp;start</a> &nbsp;&nbsp;
+  <a href="#connect-claude-chatgpt-gemini-or-grok-to-bear">Connect&nbsp;your&nbsp;assistants</a> &nbsp;&nbsp;
+  <a href="#security-and-privacy">Security&nbsp;and&nbsp;privacy</a> &nbsp;&nbsp;
+  <a href="#common-questions">Questions</a> &nbsp;&nbsp;
+  <a href="#problems">Problems</a>
+</p>
 
-```
-agent  →  Cloudflare (login)  →  tunnel  →  bear-bridge on your Mac  →  Bear
-```
+**bear-bridge is a free, open-source remote MCP server that lets AI assistants such as Claude, ChatGPT, Gemini and Grok read and write your notes in [Bear](https://bear.app), from anywhere.** It runs on your own Mac, behind a login that only you can pass. Claude and Grok Bot are tested. The others should work according to their makers' documentation.
 
-- **Login:** only your email address gets in, with a code sent to it. Bots get their own token.
-- **Undo:** the state of a note is saved before every change. Agents can list and restore versions.
-- **Private notes:** notes tagged `#private` and locked notes stay invisible.
-- **House rules:** one note in Bear, the "Agent guide", is sent to every agent. Agents cannot change it.
-- **Not possible for agents:** deleting attachments, renaming or deleting tags across notes, and everything that Bear adds later until it was reviewed here.
+## Why
 
-## What you need
+Ask Claude on your phone, or Grok Bot, and it works with your Bear notes:
+
+- "Find my notes about the kitchen and list what is still open."
+- "Add this to my packing list."
+- "Undo what you changed in that note this morning."
+
+On its own, Bear is open only to assistants on the same Mac. It uses MCP, a common standard that lets AI assistants (agents) work with other apps. bear-bridge opens that connection to you and your bots from anywhere.
+
+That makes Bear a second brain you share with your assistants. What one of them writes down, the next one can read, so you don't have to explain the same things in every chat.
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
+    <img src="docs/assets/how-it-works-light.svg" alt="On one side your AI assistants: Claude, ChatGPT, Gemini, Grok and your bots. A bridge with your login leads to your Mac. There, bear-bridge checks every request and saves a note before a change, and Bear holds your notes." width="860">
+  </picture>
+</p>
+
+1. **A Mac that is always on** runs Bear and bear-bridge. Your notes stay in Bear.
+2. **You sign in** with a code sent to your email address.
+3. **Cloudflare**, a service between the internet and your Mac, checks the login and passes requests on through a tunnel that your Mac opens. No port of your Mac is open to the internet.
+4. **bear-bridge** checks every request again. Before a note is changed, it saves the old version on your Mac.
+
+bear-bridge has no server of its own and collects nothing. What an assistant reads passes through Cloudflare and goes to the company behind that assistant.
+
+## What you get
+
+- **Only you can sign in.** No other email address is accepted. Each of your bots gets its own token, a kind of password.
+- **You can undo.** Ask the assistant for the earlier versions of a note, and let it bring one back.
+- **You can hide notes.** Assistants do not see notes that are locked or tagged `#private`.
+- **You set the rules.** Write them in one note in Bear, the "Agent guide". Every assistant gets it, and none can change it.
+- **No risky actions.** Assistants cannot delete attachments, or rename and delete tags across notes. New tools in a Bear update stay off until they are reviewed here.
+- **Help with problems.** `bear-bridge doctor` checks every part and says what to do. `bear-bridge setup` can be run again to repair things.
+
+## Quick start
+
+### 1. Check what you need
 
 - A Mac that is always on, with you logged in. It must not sleep.
 - Bear 3.0.8 or newer on that Mac, with Bear Pro and iCloud sync on, and its app lock off.
 - A domain of your own on Cloudflare. The free plan is enough.
 - [Homebrew](https://brew.sh) and git.
 
-## Install
+### 2. Install
+
+Open the Terminal app on that Mac and run:
 
 ```sh
-brew tap tobiasprt/bear-bridge https://github.com/TobiasPrt/bear-cloud-mcp.git
-brew install tobiasprt/bear-bridge/bear-bridge
+brew tap TobiasPrt/bear-bridge https://github.com/TobiasPrt/bear-bridge
+brew install TobiasPrt/bear-bridge/bear-bridge
+```
+
+### 3. Set it up
+
+```sh
 bear-bridge setup
 ```
 
-Use the full name in the second line: it tells Homebrew that you trust this formula. If Homebrew still refuses, run `brew trust --formula tobiasprt/bear-bridge/bear-bridge`.
+<p align="center">
+  <img src="docs/assets/setup.svg" alt="A run of bear-bridge setup with made-up values. It checks the Mac, asks for an address such as bear.example.com, an email address and the days until the next sign-in, asks for a Cloudflare API token, sets everything up and ends with the address https://bear.example.com/mcp." width="860">
+</p>
 
-`setup` asks for:
+It asks for four things:
 
-1. **The address**, one level below your domain, such as `bear.example.com`. Nothing else may use it.
+1. **An address for your notes**, one level below your domain, such as `bear.example.com`. Nothing else may use it.
 2. **Your email address.** Nobody else may sign in.
-3. **Days until you have to sign in again**, from 1 to 365. The default is 30. To change it later, run `setup` again.
-4. **A Cloudflare API token.** It is used once and not stored.
+3. **Days until you have to sign in again**, from 1 to 365. The default is 30.
+4. **A Cloudflare API token.** It lets setup create the login, the tunnel and the address. It is used once and not stored.
 
-Create the token at [dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens) as a custom token with exactly these permissions. Limit it to your account and your domain, and delete it after the setup.
+<details>
+<summary><strong>How to create the Cloudflare API token</strong></summary>
+
+<br>
+
+Setup opens [the right page](https://dash.cloudflare.com/profile/api-tokens) for you. Create a custom token there with exactly these permissions:
 
 | Scope | Permission | Access | What for |
 | --- | --- | --- | --- |
@@ -51,87 +114,296 @@ Create the token at [dash.cloudflare.com/profile/api-tokens](https://dash.cloudf
 | Zone | DNS | Edit | the address |
 | Zone | Transform Rules | Edit | keep the address out of search engines |
 
-You can run `setup` again at any time. It keeps what is right and repairs the rest. It never changes DNS records, Access applications or rules that it did not create.
+Limit it to your account and your domain. Under "Token expiration", pick **7 days**. Do not set a start date: a token that starts in the future is rejected.
 
-## Connect your agents
+You can delete the token after the setup.
 
-| Agent | How |
+</details>
+
+### 4. Connect an agent
+
+Setup ends with your address. Give it to your agents as shown in the next section.
+
+### 5. Write your rules
+
+Open the note "Agent guide" in Bear. Write how to tag, where things go and what to leave alone. Keep it below 2,000 characters, because some agents cut off the rest.
+
+## Connect Claude, ChatGPT, Gemini or Grok to Bear
+
+Use your own address instead of `bear.example.com`. The first time, you get a code by email and enter it. After that, access renews itself until your sign-in period ends.
+
+### Tested
+
+- **Claude**: On the web or in the desktop app, open Connectors and add a custom connector with `https://bear.example.com/mcp`. It then works on your phone too.
+- **Grok Bot**: In its desktop app, open Connect apps and choose Add a custom connector, then Remote HTTPS. Enter the address and sign in. It does not need a token.
+
+### Should work, not tested yet
+
+These steps come from the makers' documentation, read in January 2027. Did one work for you, or not? Please [tell us](https://github.com/TobiasPrt/bear-bridge/issues).
+
+- **ChatGPT**: On the web, open [chatgpt.com/plugins](https://chatgpt.com/plugins), press the plus and choose Add custom MCP server. Enter the address and choose OAuth. Create it as a plugin, install it, and type `@` in a chat to use it. [OpenAI names](https://help.openai.com/en/articles/12584461) the Business, Enterprise and Edu plans for this, so it can be missing in yours.
+- **Gemini**: This one needs an extra step.
+  1. In the Cloudflare dashboard, open the Access application "bear-bridge …". Under Managed OAuth, add `https://oauth-redirect.googleusercontent.com/r/*` and `https://oauth-redirect.googleusercontent.com/a/*`. Setup does not add them, because other developers who use Google's service can get addresses there too.
+  2. On [gemini.google.com](https://gemini.google.com), open Settings, Connected Apps, Custom apps, and enter your address. It then works on your phone too. [Google offers this](https://support.google.com/gemini/answer/17209137) only in the US, in English, from 18 years and with a personal account.
+- **Google Antigravity**: Open Plugins, Installed, MCP Servers. Press the plus, then Custom, and enter the address. Choose Authenticate and paste the code it asks for. In the terminal: `agy mcp add bear https://bear.example.com/mcp`, then `/mcp`.
+- **Grok on the web and phone**: Open [grok.com/connectors](https://grok.com/connectors), choose New Connector, then Custom, and enter the address.
+- **Perplexity**: Open Plugins, choose Add custom, Add MCP connector, Remote. Enter the address and choose OAuth.
+- **Claude Code**: Run `claude mcp add --transport http bear https://bear.example.com/mcp`. Then type `/mcp` to sign in.
+- **Codex**: Run `codex mcp add bear --url https://bear.example.com/mcp`, then `codex mcp login bear`.
+- **Gemini CLI**: Run `gemini mcp add --transport http bear https://bear.example.com/mcp`. Then type `/mcp auth bear`. [Google points](https://github.com/google-gemini/gemini-cli) free, AI Pro and AI Ultra accounts to Antigravity instead.
+- **Cursor**: Add `"bear": { "url": "https://bear.example.com/mcp" }` under `mcpServers` in `~/.cursor/mcp.json`.
+- **VS Code with Copilot**: Run the command "MCP: Add Server", choose HTTP and enter the address.
+
+ChatGPT's always-on agents, called **dots**, use the plugins you installed in ChatGPT. OpenAI does not say whether that includes custom ones like this.
+
+**Le Chat** (now Mistral Vibe) cannot connect yet: Mistral does not document the address that sign-in has to return to.
+
+### Bots that run without you
+
+A bot that runs with nobody there to enter a code needs a token. Run `bear-bridge token add my-bot` on the Mac, and give the bot what it shows.
+
+<details>
+<summary><strong>How tokens work</strong></summary>
+
+<br>
+
+`bear-bridge token add my-bot` shows an address and two HTTP headers, `CF-Access-Client-Id` and `CF-Access-Client-Secret`, that the bot has to send. The secret is shown once and is valid for a year. `bear-bridge token remove my-bot` shuts the bot out again.
+
+Both commands ask for a Cloudflare API token with two permissions:
+
+| Scope | Permission | Access |
+| --- | --- | --- |
+| Account | Access: Apps and Policies | Edit |
+| Account | Access: Service Tokens | Edit |
+
+</details>
+
+### Which apps may sign in
+
+<details>
+<summary><strong>The list, and how to add an app</strong></summary>
+
+<br>
+
+After you sign in, Cloudflare sends you back to the app, but only to addresses on a list. Apps on your own computer (`localhost`) are always allowed. Setup adds these:
+
+| App | Return address |
 | --- | --- |
-| Claude (web, desktop, phone) | Settings > Connectors > Add custom connector, paste `https://bear.example.com/mcp` |
-| Claude Code | `claude mcp add --transport http bear https://bear.example.com/mcp`, then `/mcp` to sign in |
-| Grok | add a custom connector with the same address |
-| Other apps on your computer | add the address as a remote MCP server; the sign-in opens in the browser |
-| Unattended bots | `bear-bridge token add`, see below |
+| Claude | `https://claude.ai/api/mcp/auth_callback`<br>`https://claude.com/api/mcp/auth_callback` |
+| Grok | `https://grok.com/connectors-oauth-exchange-code/` |
+| ChatGPT | `https://chatgpt.com/connector_platform_oauth_redirect`<br>`https://chatgpt.com/connector/oauth/*` |
+| Antigravity | `https://antigravity.google/oauth-callback`<br>`https://antigravity.google.com/oauth/callback` |
+| Perplexity | `https://www.perplexity.ai/rest/connections/oauth_callback`<br>`https://enterprise.perplexity.ai/rest/connections/oauth_callback` |
+| Cursor | `https://www.cursor.com/agents/mcp/oauth/callback` |
+| VS Code | `https://vscode.dev/redirect` |
 
-Sign-in works for apps that return to `localhost`, and for these addresses:
+Did you install a version before 0.2.0? Run `bear-bridge setup` once more to get the new ones.
 
-- `https://claude.ai/api/mcp/auth_callback`
-- `https://claude.com/api/mcp/auth_callback`
-- `https://grok.com/connectors-oauth-exchange-code/`
+For another app, such as Gemini, add its return address in the Cloudflare dashboard: open the Access application "bear-bridge …" and look under Managed OAuth. Setup keeps what you add there.
 
-For another hosted agent, add its return address in the Cloudflare dashboard, in the Access application "bear-bridge …" under Managed OAuth. `setup` keeps what you add there.
+</details>
 
-An agent's access is renewed every 15 minutes in the background, until your sign-in period ends.
-
-### Bots without a person
+## Everyday commands
 
 ```sh
+# Check everything and see what to fix
+bear-bridge doctor
+
+# Change an answer, or fix things
+bear-bridge setup
+
+# Let a bot in, or shut it out
 bear-bridge token add my-bot
 bear-bridge token remove my-bot
+
+# Restart everything
+bear-bridge restart
+
+# Update to the newest version
+brew update && brew upgrade bear-bridge
+bear-bridge restart
 ```
 
-`token add` shows two HTTP headers that the bot has to send. The secret is shown once and is valid for a year. Both commands need an API token with two permissions: **Account · Access: Apps and Policies · Edit** and **Account · Access: Service Tokens · Edit**.
+`bear-bridge doctor --cloudflare` also compares the settings at Cloudflare. It needs an API token with the permissions of setup; Read is enough everywhere. `bear-bridge help` lists all commands.
 
-## The Agent guide
+### Undo a change
 
-`setup` creates a note named "Agent guide" in Bear. Write your rules there: how to tag, where things go, what to leave alone. Agents get the new text within seconds, at their next connection. Keep it below 2,000 characters, because some agents cut off the rest.
+Ask the agent: "Show me the history of this note and restore the version from this morning." A restore can be undone too.
 
-## Hide notes
+Undo does not cover:
 
-Tag a note `#private` and agents cannot see it, its tag or its saved versions. `#private/anything` works too. Until you tag something, agents can read every note that is not locked.
+- changes that you make in Bear yourself
+- notes that you delete from Bear's trash
+- the files of attachments, which is why agents cannot remove them
 
-To show agents only some notes, add this to the settings file. It takes effect at once:
+If a version cannot be saved, the change is refused.
+
+### Hide notes
+
+Tag a note `#private`, and agents cannot see the note, its tag or its saved versions. `#private/anything` works too. **Until you tag something, agents can read every note that is not locked.**
+
+To show agents only some notes, add this to `~/Library/Application Support/bear-bridge/config.json`. It takes effect at once:
 
 ```json
 "only_tags": ["agents"]
 ```
 
-The settings are in `~/Library/Application Support/bear-bridge/config.json`. `exclude_tags` there holds the tags that hide a note.
+`exclude_tags` in the same file holds the tags that hide a note. Agents still get the text of the Agent guide when it has none of the `only_tags`. A tag in `exclude_tags` hides the guide too, and agents get a built-in text instead.
 
-Agents get the Agent guide even if it has none of the `only_tags`. A tag in `exclude_tags` hides it too. Agents then get a built-in text instead.
+## Security and privacy
 
-## Undo
+No port of your Mac is open to the internet. Cloudflare asks for the login, and bear-bridge checks every request again on your Mac.
 
-Ask the agent: "Show me the history of this note and restore the version from this morning." It uses the tools `note_history` and `restore_version`. A restore can be undone too.
+Please read the risks before you start:
 
-The versions are a git repository in `~/Library/Application Support/bear-bridge/history`. It stays on your Mac. If a version cannot be saved, the change is refused.
+- **Agents can read a lot.** What an agent reads goes to its provider. Hide what must not leave.
+- **Agents can be tricked.** Text in a note or on a web page can talk an agent into leaking or changing notes. Undo brings notes back, but it cannot undo a leak.
+- **Your mailbox is the key.** Who can read your email can sign in.
+- **Approve only what you started.** If a sign-in page for your notes appears and you did not just connect an app, close it.
+- **Cloudflare can see the traffic.** It decrypts and forwards it.
+- **A bot's secret is a password** for all notes that are not hidden. Remove the token if it leaks.
+- **The history keeps old text**, also after you delete a note in Bear. It is stored on your Mac as plain text.
+- **Bear can change.** An update of Bear can break this until bear-bridge is updated. `bear-bridge doctor` tells you.
 
-Undo does not cover:
+[SECURITY.md](SECURITY.md) explains how the protection works, what is stored where, and how to report a problem.
 
-- changes you make in Bear yourself. Bear has its own version history for those.
-- notes you delete from Bear's trash.
-- the files of attachments. That is why agents cannot remove them.
+## Common questions
 
-The history keeps the text of changed notes, also after you delete a note in Bear. To erase it, delete the `history` folder and run `bear-bridge restart`.
+### How do I connect ChatGPT to my Bear notes?
 
-## When something does not work
+Set up bear-bridge on a Mac that is always on. Then add your address, such as `https://bear.example.com/mcp`, as a custom MCP server in ChatGPT on the web. [These are the steps](#should-work-not-tested-yet). They follow OpenAI's documentation and are not tested yet, and your ChatGPT plan has to allow custom servers.
+
+### Can Gemini read my Bear notes?
+
+Yes, according to Google's documentation: Gemini can use your own MCP server as a custom app. You first have to [allow Gemini's sign-in addresses](#should-work-not-tested-yet) at Cloudflare. For now Google offers that only in the US and in English. Gemini CLI and Google Antigravity can connect too. None of them is tested with bear-bridge yet.
+
+### Do my notes leave my Mac?
+
+Your notes stay in Bear, and bear-bridge stores nothing outside your Mac. But what an assistant reads does leave it: it passes through Cloudflare and goes to the company behind the assistant. Hide the notes that must not leave with the tag `#private`.
+
+### Bear has its own MCP server. Why do I need this?
+
+Bear's own server works only for assistants on the same Mac. You don't need bear-bridge if you only use those. You need it for your phone, for assistants on the web, and for bots that run elsewhere. bear-bridge adds the way in, the login and undo.
+
+### Can I use Bear as a second brain for my AI assistants?
+
+Yes. Keep what they should know in Bear: projects, decisions, people, how you like things done. Every assistant you connect can look up what it needs there and write new notes. You may know the idea as personal knowledge management or as a shared context layer. It also makes context management simple: you read, correct or delete what your assistants know in a normal notes app.
+
+### Is this an alternative to Obsidian?
+
+Not by itself: bear-bridge is not a notes app, and it does not work with Obsidian. It fits if you use Bear, or if you want a second brain in Bear that your assistants can reach. Obsidian keeps notes as Markdown files in a folder and also runs on Windows, Linux and Android. If you want that, stay with it and look for a tool made for Obsidian. If you want to switch, Bear can [import an Obsidian vault](https://bear.app/faq/migrate-from-obsidian/).
+
+### What does it cost?
+
+bear-bridge is free. You need Bear Pro, a domain and a Mac that stays on. Cloudflare's free plan is enough. Your assistant may need a paid plan.
+
+## Problems
+
+Run `bear-bridge doctor` first. It finds most problems and says what to do.
+
+<details>
+<summary><strong>Setup does not accept my Cloudflare token</strong></summary>
+
+<br>
+
+- Under "Token expiration", pick **7 days**. Do not enter dates by hand: a token with a start date in the future is rejected until that day.
+- Check that all six permissions are there, with the right access.
+- Check that the token covers your account and your domain.
+- Copy the whole token. It stays invisible when you paste it.
+
+</details>
+
+<details>
+<summary><strong>Another program uses the same port</strong></summary>
+
+<br>
+
+bear-bridge uses the ports 8377 and 8378, inside your Mac only. If another program has one of them, `bear-bridge setup` moves to the next free port. If `doctor` reports a port later, run `setup` again.
+
+</details>
+
+<details>
+<summary><strong>The address does not answer right after setup</strong></summary>
+
+<br>
+
+Wait two minutes, then run `bear-bridge doctor`. A new address can take a moment.
+
+</details>
+
+<details>
+<summary><strong>Setup wants an address one level below my domain. Why?</strong></summary>
+
+<br>
+
+Cloudflare's free certificate covers `bear.example.com`, but not `notes.bear.example.com`. The domain itself, `example.com`, is not possible either.
+
+</details>
+
+<details>
+<summary><strong>Setup says that something else uses my address</strong></summary>
+
+<br>
+
+bear-bridge never changes DNS records or logins at Cloudflare that it did not create. Delete the old entry in the Cloudflare dashboard, or choose another address.
+
+</details>
+
+<details>
+<summary><strong>Homebrew refuses to install it</strong></summary>
+
+<br>
+
+Use the full name, `brew install TobiasPrt/bear-bridge/bear-bridge`. It tells Homebrew that you trust this formula. If that is not enough, run:
 
 ```sh
-bear-bridge doctor
+brew trust --formula TobiasPrt/bear-bridge/bear-bridge
 ```
 
-It checks every part and says what to do. `bear-bridge doctor --cloudflare` also compares the settings at Cloudflare. That needs an API token with the permissions of `setup`; Read is enough everywhere.
+</details>
 
-The log is `~/Library/Application Support/bear-bridge/logs/bridge.log`. It has the caller, the tool, the note's id, the time and the result. It never has note text, titles, tokens or email addresses.
+<details>
+<summary><strong>An agent does not find a note, or sees an old version</strong></summary>
 
-## Update
+<br>
 
-```sh
-brew update && brew upgrade bear-bridge
-bear-bridge restart
-```
+- Look for a `#private` tag, a lock on the note, or `only_tags` in the settings.
+- Bear syncs only while it is open. bear-bridge starts it again when it is closed, but the Mac must be awake and you must be logged in.
+- Check in Bear's settings that iCloud sync is on.
 
-## Remove
+</details>
+
+<details>
+<summary><strong>Can a second person use it?</strong></summary>
+
+<br>
+
+Setup lets one email address in. For a second person, set up bear-bridge on their own Mac with their own notes.
+
+</details>
+
+<details>
+<summary><strong>Where are the logs, and what is in them?</strong></summary>
+
+<br>
+
+In `~/Library/Application Support/bear-bridge/logs/bridge.log`. Each line has the caller, the tool, the note's id, the time and the result. There is never note text, a title, a token or an email address in it.
+
+</details>
+
+<details>
+<summary><strong>How do I erase the undo history?</strong></summary>
+
+<br>
+
+Delete the folder `~/Library/Application Support/bear-bridge/history` and run `bear-bridge restart`.
+
+</details>
+
+<details>
+<summary><strong>How do I remove bear-bridge?</strong></summary>
+
+<br>
 
 ```sh
 for job in server tunnel bear; do
@@ -143,27 +415,16 @@ brew uninstall bear-bridge
 
 Then delete `~/Library/Application Support/bear-bridge`. That also deletes the undo history.
 
-In the Cloudflare dashboard, delete the DNS record first, then the tunnel, the Access application and the service tokens whose names start with "bear-bridge", and the response header rule for your address.
+In the Cloudflare dashboard, delete the DNS record first. Then delete the tunnel, the Access application and the service tokens whose names start with "bear-bridge", and the response header rule for your address.
 
-## Risks
+</details>
 
-- **Agents can read a lot.** What an agent reads goes to its provider. Hide what must not leave.
-- **Agents can be tricked.** Text in a note or on a web page can talk an agent into leaking or changing notes. Undo brings notes back, but it does not undo a leak.
-- **Your mailbox is the key.** Who can read your email can sign in.
-- **Cloudflare can see the traffic.** It decrypts and forwards it.
-- **A bot's secret is a password** for all notes that are not hidden. Remove the token if it leaks.
-- **Bear can change.** An update of Bear can break this until bear-bridge is updated. `doctor` tells you.
+## Contributing
 
-See [SECURITY.md](SECURITY.md) for how the protection works and how to report a problem.
-
-## Develop
-
-```sh
-go vet ./... && go test -race ./...
-```
-
-The tests use a stand-in for Bear and for Cloudflare. `BEAR_LIVE=1 go test -count=1 -v -run TestLive ./internal/bridge` runs against the real Bear on your Mac. It sees only notes tagged `#bridge-test`, makes two and puts them in the trash.
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to build it and how to test without a Cloudflare account. What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## License
 
 [MIT](LICENSE)
+
+bear-bridge is unofficial. It is not affiliated with Bear or Shiny Frog, nor with Anthropic, OpenAI, Google, xAI, Cloudflare or the other companies named here. Their names belong to them. Use it at your own risk.
