@@ -20,9 +20,10 @@ import (
 	"github.com/TobiasPrt/bear-bridge/internal/history"
 )
 
+// How long a sign-in can last. The README says the same.
 const (
-	defaultSessionDays = 30
-	maxSessionDays     = 365
+	DefaultSessionDays = 30
+	MaxSessionDays     = 365
 )
 
 // SetupPermissions is what the API token of setup needs. The README lists the
@@ -220,11 +221,11 @@ func (e *Env) questions(c *config.Config) error {
 	c.AllowedEmails = []string{email}
 
 	if c.SessionDays == 0 {
-		c.SessionDays = defaultSessionDays
+		c.SessionDays = DefaultSessionDays
 	}
 	days, err := e.askUntil("Days until you have to sign in again (such as 30 or 180)", strconv.Itoa(c.SessionDays), func(s string) error {
-		if n, err := strconv.Atoi(s); err != nil || n < 1 || n > maxSessionDays {
-			return fmt.Errorf("Enter a number from 1 to %d", maxSessionDays)
+		if n, err := strconv.Atoi(s); err != nil || n < 1 || n > MaxSessionDays {
+			return fmt.Errorf("Enter a number from 1 to %d", MaxSessionDays)
 		}
 		return nil
 	})

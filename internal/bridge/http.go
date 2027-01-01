@@ -24,6 +24,12 @@ const (
 	maxBody = 8 << 20
 	// VersionHeader tells doctor which version is running.
 	VersionHeader = "X-Bear-Bridge-Version"
+
+	// How long a stop waits for open requests, then for a change that has
+	// begun, and once more for its answer. In all this is less than the
+	// ExitTimeOut in deploy/server.plist, after which launchd ends the process.
+	stopWait   = 2 * time.Second
+	changeWait = 15 * time.Second
 )
 
 type serverKey struct{}
@@ -138,6 +144,10 @@ func (b *Bridge) guardRequests(who caller) mcp.Middleware {
 
 // Serve answers on the configured loopback address until ctx ends.
 func (b *Bridge) Serve(ctx context.Context, dir config.Dir, version string) error {
+	return b.serve(ctx, dir, access.NewVerifier(&http.Client{Timeout: 10 * time.Second}), version)
+}
+
+func (b *Bridge) serve(ctx context.Context, dir config.Dir, v *access.Verifier, version string) error {
 	c, err := dir.Load()
 	if err != nil {
 		return err
@@ -151,7 +161,7 @@ func (b *Bridge) Serve(ctx context.Context, dir config.Dir, version string) erro
 		return err
 	}
 	server := &http.Server{
-		Handler:           b.Handler(dir, access.NewVerifier(&http.Client{Timeout: 10 * time.Second}), version),
+		Handler:           b.Handler(dir, v, version),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      3 * time.Minute,
@@ -164,16 +174,31 @@ func (b *Bridge) Serve(ctx context.Context, dir config.Dir, version string) erro
 	go func() {
 		defer close(stopped)
 		<-ctx.Done()
-		// Let a change that has begun finish.
-		grace, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		_ = server.Shutdown(grace)
+		b.stop(server)
 	}()
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	<-stopped
 	return nil
+}
+
+// stop ends the server. Agents can keep a request open for minutes to hear about
+// changes, so open requests get only a moment. A change that has begun gets the
+// time to finish, also when its agent has hung up and no request is left.
+func (b *Bridge) stop(server *http.Server) {
+	shutdown := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), stopWait)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+	}
+	shutdown()
+	select {
+	case b.writing <- struct{}{}: // kept, so that no other change begins
+		shutdown() // the answer to the change goes out
+	case <-time.After(changeWait):
+	}
+	_ = server.Close()
 }
 
 // routeFailure names a refusal that happened after authentication.

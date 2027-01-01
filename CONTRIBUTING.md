@@ -52,13 +52,47 @@ This uses Bear on your Mac. It sees only notes tagged `#bridge-test`, makes a fe
 | `internal/bridge` | decides what an agent may do, and the undo tools |
 | `internal/bear` | talks to Bear |
 | `internal/history` | the saved versions |
+| `internal/config` | the settings file |
+| `internal/logfile` | the log |
 | `deploy` | the background jobs |
+| `docs/releases` | what is new in each version |
+| `scripts/release` | publishes a new version on GitHub |
 
 ## Pull requests
 
 - Keep a pull request to one change, and add a test for it.
 - Agents may only use tools and arguments that are listed in `internal/bridge/rules.go`. If you add one, say in the pull request how its effect can be undone.
 - Text for users is plain and short. Say what to do.
+- What users notice goes into README.md, and into CHANGELOG.md under "Unreleased", in the same pull request. Add the heading `## [Unreleased]` at the top if it is missing.
+- If you change a command, a setting, a sign-in address or a permission, a test tells you what to change in the README.
 - Output must also work without colour and in a pipe. Use `internal/ui` instead of printing yourself.
+
+## Releasing
+
+Everything is in one pull request. For version 1.2.3:
+
+1. In `Formula/bear-bridge.rb`, write `tag: "v1.2.3"`.
+2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [1.2.3] - YYYY-MM-DD`. Add the link for the version at the end of the file.
+3. Write `docs/releases/v1.2.3.md`, see below.
+4. Run `go test ./...`. It says what is missing. `go run ./scripts/release` shows the text of the release and changes nothing. It asks GitHub what is there, so it needs the `gh` command, signed in.
+5. Merge. GitHub runs the tests, then creates the tag and the release. This takes a few minutes. Until then, Homebrew cannot install the new version.
+
+Never create a tag or a release by hand. If the job fails, run it again: it does only what is missing.
+
+The notes are for users. They look like this:
+
+```markdown
+v1.2.3: What matters most, in a few words
+
+## What is new
+
+- **A few bold words.** What changed, and what users have of it.
+
+## How to upgrade
+
+Only if this version needs more than the usual commands. Otherwise leave this part out.
+```
+
+The commands to upgrade and install, and the link to all changes, are added by themselves.
 
 The lettering in the pictures is Inter and JetBrains Mono, both under the SIL Open Font License, turned into outlines.

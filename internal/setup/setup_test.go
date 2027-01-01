@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -51,18 +52,22 @@ type fixture struct {
 	running string            // version of the running bridge
 	foreign map[string]bool   // addresses that another program holds
 	ports   map[string]string // the address that each job was started with
+
+	stopTakes time.Duration            // how long a job needs to stop
+	stopping  map[string]time.Duration // what is left of it
+	broken    map[string]bool          // jobs that launchd never starts
 }
 
 func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, api: cftest.New(t), bear: beartest.New(t), out: &bytes.Buffer{}, loaded: map[string]bool{}, running: "1.2.3",
-		foreign: map[string]bool{}, ports: map[string]string{}}
+		foreign: map[string]bool{}, ports: map[string]string{}, stopping: map[string]time.Duration{}, broken: map[string]bool{}}
 	f.env = &Env{
 		Dir: config.Dir(filepath.Join(t.TempDir(), "Application Support")), Version: "1.2.3", Guide: "# Agent guide\n\nTemplate.",
 		UI: ui.Plain(f.out), OpenURL: func(u string) error { f.opened = append(f.opened, u); return nil },
 		API: f.api.URL, HTTP: &http.Client{Transport: f, CheckRedirect: noRedirect},
 		Run: f.run, Look: func(string) (string, error) { return "/opt/homebrew/bin/cloudflared", nil },
 		InUse: func(addr string) bool { return f.holder(addr) != "" },
-		Sleep: func(time.Duration) {}, AgentsDir: filepath.Join(t.TempDir(), "LaunchAgents"), UID: 501,
+		Sleep: f.sleep, AgentsDir: filepath.Join(t.TempDir(), "LaunchAgents"), UID: 501,
 		Bridge: "/opt/homebrew/opt/bear-bridge/bin/bear-bridge",
 	}
 	f.env.ReadSecret = func() (string, error) { return readSecretLine(f.env.In) }
@@ -97,6 +102,12 @@ var (
 	metricsArg = regexp.MustCompile(`<string>--metrics</string>\s*<string>(.*)</string>`)
 )
 
+func (f *fixture) sleep(d time.Duration) {
+	for label := range f.stopping {
+		f.stopping[label] -= d
+	}
+}
+
 func (f *fixture) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	line := strings.Join(append([]string{filepath.Base(name)}, args...), " ")
 	f.ran = append(f.ran, line)
@@ -108,6 +119,9 @@ func (f *fixture) run(_ context.Context, name string, args ...string) ([]byte, e
 		f.noBear = false
 	case strings.HasPrefix(line, "launchctl bootstrap"):
 		label := strings.TrimSuffix(filepath.Base(args[2]), ".plist")
+		if f.stopping[label] > 0 || f.broken[label] {
+			return []byte("Bootstrap failed: 5: Input/output error\n"), failed
+		}
 		f.loaded[label] = true
 		switch label {
 		case serverLabel:
@@ -117,7 +131,11 @@ func (f *fixture) run(_ context.Context, name string, args ...string) ([]byte, e
 			f.ports[label] = string(metricsArg.FindSubmatch(plist)[1])
 		}
 	case strings.HasPrefix(line, "launchctl bootout"):
-		delete(f.loaded, filepath.Base(args[1]))
+		label := filepath.Base(args[1])
+		if f.loaded[label] {
+			f.stopping[label] = f.stopTakes
+		}
+		delete(f.loaded, label)
 	case strings.HasPrefix(line, "launchctl print"):
 		label := filepath.Base(args[1])
 		if !f.loaded[label] {
@@ -526,6 +544,81 @@ func TestSetupAddsReturnAddresses(t *testing.T) {
 	f.setup("", "", "", cftest.Token)
 	if w := f.api.Writes(); len(w) != 0 {
 		t.Errorf("a further run changes something: %v", w)
+	}
+}
+
+var exitTimeOut = regexp.MustCompile(`<key>ExitTimeOut</key>\s*<integer>(\d+)</integer>`)
+
+// launchd starts a job again only when the old one has ended, or when it ended
+// it after the job's ExitTimeOut.
+func TestRestartWaitsForTheLongestStop(t *testing.T) {
+	f := newFixture(t)
+	f.setup("", host, email, "", cftest.Token)
+	longest := time.Duration(0)
+	for _, label := range []string{serverLabel, tunnelLabel} { // the jobs that keep running
+		data, err := os.ReadFile(f.env.agentFile(label))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := exitTimeOut.FindSubmatch(data)
+		if m == nil {
+			t.Fatalf("%s has no ExitTimeOut, so nobody knows how long its stop can take", label)
+		}
+		seconds, _ := strconv.Atoi(string(m[1]))
+		longest = max(longest, time.Duration(seconds)*time.Second)
+	}
+	f.stopTakes = 2 * longest // launchd needs a moment itself, and the Mac can be busy
+	f.answer()
+	if err := f.env.Restart(t.Context()); err != nil {
+		t.Errorf("restart: %v\n%s", err, f.out)
+	}
+	f.checkAgents()
+	f.setup("", "", "", cftest.Token)
+	f.checkAgents()
+}
+
+func TestRestartGoesOnAfterAFailure(t *testing.T) {
+	f := newFixture(t)
+	f.setup("", host, email, "", cftest.Token)
+	started := func() (labels []string) {
+		for _, line := range f.ran {
+			if path, ok := strings.CutPrefix(line, "launchctl bootstrap gui/501 "); ok {
+				if label := strings.TrimSuffix(filepath.Base(path), ".plist"); !slices.Contains(labels, label) {
+					labels = append(labels, label)
+				}
+			}
+		}
+		return labels
+	}
+	all := []string{"bear-bridge.bear", serverLabel, tunnelLabel}
+
+	f.broken[serverLabel], f.ran = true, nil
+	f.answer()
+	err := f.env.Restart(t.Context())
+	if err == nil || !strings.Contains(err.Error(), serverLabel+" did not start") {
+		t.Errorf("got %v", err)
+	}
+	if got := started(); !slices.Equal(got, all) || !f.loaded[tunnelLabel] {
+		t.Errorf("started %v", got)
+	}
+	f.shows("Bootstrap failed: 5", "bear-bridge.tunnel restarted")
+
+	f.ran = nil
+	f.answer("", "", "", cftest.Token)
+	if err := f.env.Setup(t.Context()); err == nil || !strings.Contains(err.Error(), serverLabel) {
+		t.Errorf("setup: %v", err)
+	}
+	if got := started(); !slices.Equal(got, all) {
+		t.Errorf("setup started %v", got)
+	}
+
+	// Without all files there is nothing to restart, and nothing is stopped.
+	if err := os.Remove(f.env.agentFile(tunnelLabel)); err != nil {
+		t.Fatal(err)
+	}
+	f.ran = nil
+	if err := f.env.Restart(t.Context()); err == nil || len(f.ran) != 0 {
+		t.Errorf("got %v after %v", err, f.ran)
 	}
 }
 

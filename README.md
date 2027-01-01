@@ -169,7 +169,7 @@ A bot that runs with nobody there to enter a code needs a token. Run `bear-bridg
 
 `bear-bridge token add my-bot` shows an address and two HTTP headers, `CF-Access-Client-Id` and `CF-Access-Client-Secret`, that the bot has to send. The secret is shown once and is valid for a year. `bear-bridge token remove my-bot` shuts the bot out again.
 
-Both commands ask for a Cloudflare API token with two permissions:
+Both commands ask for a Cloudflare API token with these permissions:
 
 | Scope | Permission | Access |
 | --- | --- | --- |
@@ -224,7 +224,7 @@ brew update && brew upgrade bear-bridge
 bear-bridge restart
 ```
 
-`bear-bridge doctor --cloudflare` also compares the settings at Cloudflare. It needs an API token with the permissions of setup; Read is enough everywhere. `bear-bridge help` lists all commands.
+`bear-bridge doctor --cloudflare` also compares the settings at Cloudflare. It needs an API token with the permissions of setup; Read is enough everywhere. `bear-bridge version` shows the version, and `bear-bridge help` lists all commands. With `--dir` and a full path before the command, bear-bridge uses another folder for its settings and history.
 
 ### Undo a change
 
@@ -249,6 +249,36 @@ To show agents only some notes, add this to `~/Library/Application Support/bear-
 ```
 
 `exclude_tags` in the same file holds the tags that hide a note. Agents still get the text of the Agent guide when it has none of the `only_tags`. A tag in `exclude_tags` hides the guide too, and agents get a built-in text instead.
+
+<details>
+<summary><strong>Everything in config.json</strong></summary>
+
+<br>
+
+You can edit these:
+
+| Key | What it is |
+| --- | --- |
+| `exclude_tags` | Tags that hide a note. Without this key it is `private`. An empty list hides nothing but locked notes. |
+| `only_tags` | When it is not empty, agents see only notes with one of these tags. |
+| `bearcli` | The path of Bear's command line tool, when Bear is not in the Applications folder. |
+
+The others are written by `bear-bridge setup` and `bear-bridge token`. Use these commands to change them:
+
+| Key | What it is |
+| --- | --- |
+| `host` | The address of your notes |
+| `allowed_emails` | Who may sign in |
+| `session_days` | Days until you have to sign in again |
+| `service_tokens` | Your bots, without their secrets |
+| `guide_note_id` | The note "Agent guide" |
+| `listen`, `tunnel_metrics` | The two ports inside your Mac |
+| `team_domain`, `audience` | What bear-bridge checks a login against |
+| `cloudflare` | The ids of what setup created at Cloudflare |
+
+An unknown key is an error, so that a typing mistake cannot switch off a protection.
+
+</details>
 
 ## Security and privacy
 
@@ -307,7 +337,7 @@ Run `bear-bridge doctor` first. It finds most problems and says what to do.
 <br>
 
 - Under "Token expiration", pick **7 days**. Do not enter dates by hand: a token with a start date in the future is rejected until that day.
-- Check that all six permissions are there, with the right access.
+- Check that all permissions are there, with the right access.
 - Check that the token covers your account and your domain.
 - Copy the whole token. It stays invisible when you paste it.
 
