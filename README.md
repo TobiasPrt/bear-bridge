@@ -130,33 +130,26 @@ Open the note "Agent guide" in Bear. Write how to tag, where things go and what 
 
 ## Connect Claude, ChatGPT, Gemini or Grok to Bear
 
-Use your own address instead of `bear.example.com`. The first time, you get a code by email and enter it. After that, access renews itself until your sign-in period ends.
+Give your assistant your address, such as `https://bear.example.com/mcp`, as a custom connector or MCP server. Its maker's guide shows where. Choose OAuth if it asks. The first time, you get a code by email and enter it. After that, access renews itself until your sign-in period ends.
 
-### Tested
+| Assistant | Maker's guide | Tested and working |
+| --- | --- | :---: |
+| Claude (web, desktop, phone) | [Custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) | ✅ |
+| Claude Code | [MCP in Claude Code](https://code.claude.com/docs/en/mcp) | ✅ |
+| Grok Bot | [Connect apps](https://docs.grok.com/grok-bot/computer-and-apps) | ✅ |
+| Grok (web, phone) | [Connectors](https://docs.grok.com/grok/connectors) | |
+| ChatGPT | [Custom MCP servers](https://help.openai.com/en/articles/12584461) | |
+| ChatGPT dots | [Dots](https://learn.chatgpt.com/docs/dots) | |
+| Codex | [MCP in Codex](https://developers.openai.com/codex/mcp) | |
+| Gemini | [Custom apps](https://support.google.com/gemini/answer/17209137), after [one extra step](#which-apps-may-sign-in) | |
+| Gemini CLI | [MCP servers](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md) | |
+| Google Antigravity | [MCP](https://antigravity.google/docs/mcp) | |
+| Perplexity | [Custom connectors](https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors) | |
+| Cursor | [MCP](https://cursor.com/docs/mcp) | |
+| VS Code with Copilot | [MCP servers](https://code.visualstudio.com/docs/agent-customization/mcp-servers) | |
+| Le Chat (Mistral Vibe) | [MCP connectors](https://docs.mistral.ai/le-chat/knowledge-integrations/connectors/mcp-connectors) | Cannot connect yet |
 
-- **Claude**: On the web or in the desktop app, open Connectors and add a custom connector with `https://bear.example.com/mcp`. It then works on your phone too.
-- **Grok Bot**: In its desktop app, open Connect apps and choose Add a custom connector, then Remote HTTPS. Enter the address and sign in. It does not need a token.
-
-### Should work, not tested yet
-
-These steps come from the makers' documentation, read in January 2027. Did one work for you, or not? Please [tell us](https://github.com/TobiasPrt/bear-bridge/issues).
-
-- **ChatGPT**: On the web, open [chatgpt.com/plugins](https://chatgpt.com/plugins), press the plus and choose Add custom MCP server. Enter the address and choose OAuth. Create it as a plugin, install it, and type `@` in a chat to use it. [OpenAI names](https://help.openai.com/en/articles/12584461) the Business, Enterprise and Edu plans for this, so it can be missing in yours.
-- **Gemini**: This one needs an extra step.
-  1. In the Cloudflare dashboard, open the Access application "bear-bridge …". Under Managed OAuth, add `https://oauth-redirect.googleusercontent.com/r/*` and `https://oauth-redirect.googleusercontent.com/a/*`. Setup does not add them, because other developers who use Google's service can get addresses there too.
-  2. On [gemini.google.com](https://gemini.google.com), open Settings, Connected Apps, Custom apps, and enter your address. It then works on your phone too. [Google offers this](https://support.google.com/gemini/answer/17209137) only in the US, in English, from 18 years and with a personal account.
-- **Google Antigravity**: Open Plugins, Installed, MCP Servers. Press the plus, then Custom, and enter the address. Choose Authenticate and paste the code it asks for. In the terminal: `agy mcp add bear https://bear.example.com/mcp`, then `/mcp`.
-- **Grok on the web and phone**: Open [grok.com/connectors](https://grok.com/connectors), choose New Connector, then Custom, and enter the address.
-- **Perplexity**: Open Plugins, choose Add custom, Add MCP connector, Remote. Enter the address and choose OAuth.
-- **Claude Code**: Run `claude mcp add --transport http bear https://bear.example.com/mcp`. Then type `/mcp` to sign in.
-- **Codex**: Run `codex mcp add bear --url https://bear.example.com/mcp`, then `codex mcp login bear`.
-- **Gemini CLI**: Run `gemini mcp add --transport http bear https://bear.example.com/mcp`. Then type `/mcp auth bear`. [Google points](https://github.com/google-gemini/gemini-cli) free, AI Pro and AI Ultra accounts to Antigravity instead.
-- **Cursor**: Add `"bear": { "url": "https://bear.example.com/mcp" }` under `mcpServers` in `~/.cursor/mcp.json`.
-- **VS Code with Copilot**: Run the command "MCP: Add Server", choose HTTP and enter the address.
-
-ChatGPT's always-on agents, called **dots**, use the plugins you installed in ChatGPT. OpenAI does not say whether that includes custom ones like this.
-
-**Le Chat** (now Mistral Vibe) cannot connect yet: Mistral does not document the address that sign-in has to return to.
+**Did one without a ✅ work for you, or is your assistant missing?** [Tell us](https://github.com/TobiasPrt/bear-bridge/issues), and we will add it.
 
 ### Bots that run without you
 
@@ -199,7 +192,9 @@ After you sign in, Cloudflare sends you back to the app, but only to addresses o
 
 Did you install a version before 0.2.0? Run `bear-bridge setup` once more to get the new ones.
 
-For another app, such as Gemini, add its return address in the Cloudflare dashboard: open the Access application "bear-bridge …" and look under Managed OAuth. Setup keeps what you add there.
+For another app, add its return address in the Cloudflare dashboard: open the Access application "bear-bridge …" and look under Managed OAuth. Setup keeps what you add there.
+
+Gemini needs this. Add `https://oauth-redirect.googleusercontent.com/r/*` and `https://oauth-redirect.googleusercontent.com/a/*`. Setup does not add them, because other developers who use Google's service can get addresses there too.
 
 </details>
 
@@ -301,11 +296,11 @@ Please read the risks before you start:
 
 ### How do I connect ChatGPT to my Bear notes?
 
-Set up bear-bridge on a Mac that is always on. Then add your address, such as `https://bear.example.com/mcp`, as a custom MCP server in ChatGPT on the web. [These are the steps](#should-work-not-tested-yet). They follow OpenAI's documentation and are not tested yet, and your ChatGPT plan has to allow custom servers.
+Set up bear-bridge on a Mac that is always on. Then add your address, such as `https://bear.example.com/mcp`, as a custom MCP server in ChatGPT on the web. [OpenAI's guide](https://help.openai.com/en/articles/12584461) shows where. This is not tested with bear-bridge yet, and your ChatGPT plan has to allow custom servers.
 
 ### Can Gemini read my Bear notes?
 
-Yes, according to Google's documentation: Gemini can use your own MCP server as a custom app. You first have to [allow Gemini's sign-in addresses](#should-work-not-tested-yet) at Cloudflare. For now Google offers that only in the US and in English. Gemini CLI and Google Antigravity can connect too. None of them is tested with bear-bridge yet.
+Yes, according to Google's documentation: Gemini can use your own MCP server as a custom app. You first have to [allow Gemini's sign-in addresses](#which-apps-may-sign-in) at Cloudflare. For now Google offers that only in the US and in English. Gemini CLI and Google Antigravity can connect too. None of them is tested with bear-bridge yet.
 
 ### Do my notes leave my Mac?
 
