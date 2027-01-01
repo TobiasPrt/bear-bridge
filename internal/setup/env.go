@@ -149,7 +149,8 @@ func (e *Env) apiToken(name string, permissions []string) (*cloudflare.Client, e
 	for _, p := range permissions {
 		e.say("       %s", p)
 	}
-	e.say("  3. Limit it to your account and your domain, and let it expire tomorrow.")
+	e.say("  3. Limit it to your account and your domain.")
+	e.say("  4. Under Token expiration, pick \"7 days\".")
 	e.open("https://dash.cloudflare.com/profile/api-tokens")
 	for {
 		fmt.Fprint(e.Out, "Paste the token (it stays invisible): ")
@@ -169,7 +170,7 @@ func (e *Env) apiToken(name string, permissions []string) (*cloudflare.Client, e
 // explain adds what to do to an error of the API.
 func explain(what string, err error) error {
 	if cloudflare.Forbidden(err) {
-		return fmt.Errorf("%s: %w\nThe token was not accepted for this. Check that it is copied completely, has all listed permissions, and covers this account and domain", what, err)
+		return fmt.Errorf("%s: %w\nThe token was not accepted for this. Check that it is copied completely, has all listed permissions, covers this account and domain, and that its start date is not in the future", what, err)
 	}
 	return fmt.Errorf("%s: %w", what, err)
 }
