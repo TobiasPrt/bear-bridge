@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +23,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	files "github.com/TobiasPrt/bear-bridge"
 	"github.com/TobiasPrt/bear-bridge/internal/access"
 	"github.com/TobiasPrt/bear-bridge/internal/access/accesstest"
 	"github.com/TobiasPrt/bear-bridge/internal/bear/beartest"
@@ -758,6 +762,132 @@ func TestBearUnavailable(t *testing.T) {
 	}
 	refused(t, s, "get_note", map[string]any{"id": "N1"}, "not available")
 	refused(t, s, "trash_note", map[string]any{"id": "N1"}, "not available")
+}
+
+// serve runs the bridge as the background job does. stop ends it and says how
+// long that took.
+func (f *fixture) serve() (url string, stop func() time.Duration) {
+	f.t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.config.Listen = l.Addr().String()
+	l.Close()
+	f.save()
+	ctx, cancel := context.WithCancel(f.t.Context())
+	done := make(chan error, 1)
+	go func() { done <- f.bridge.ServeWith(ctx, f.dir, access.NewVerifier(f.access.Client()), "1") }()
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(f.log.String(), "listening"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			f.t.Fatal("does not listen")
+		}
+	}
+	return "http://" + f.config.Listen, func() time.Duration {
+		start := time.Now()
+		cancel()
+		if err := <-done; err != nil {
+			f.t.Error(err)
+		}
+		return time.Since(start)
+	}
+}
+
+// post sends one call as an agent does.
+func (f *fixture) post(ctx context.Context, url, method, params string, headers ...string) (*http.Response, error) {
+	body := `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":` + params + `}`
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/mcp", strings.NewReader(body))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	for i := 0; i < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	return withAssertion{f.access.Token(f.t, nil)}.RoundTrip(r)
+}
+
+// An agent may keep a request open for minutes to hear about changes.
+func TestStopDoesNotWaitForOpenRequests(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	url, stop := f.serve()
+	res, err := f.post(t.Context(), url, "subscriptions/listen", `{"notifications":{"toolsListChanged":true},"_meta":{
+		"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},
+		"io.modelcontextprotocol/clientInfo":{"name":"test","version":"0"}}}`,
+		"MCP-Protocol-Version", "2026-07-28", "Mcp-Method", "subscriptions/listen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if got := res.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Fatalf("no open stream: %d %s", res.StatusCode, got)
+	}
+	if took := stop(); took > 8*time.Second {
+		t.Errorf("the stop took %s", took)
+	}
+}
+
+// A change goes on after its agent has hung up. A stop must wait for it then
+// too, or the note is left half done.
+func TestStopLetsAChangeFinish(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.bear.Put(beartest.Note{ID: "N1", Content: "# Title\n\nold"})
+	slow, begun := filepath.Join(t.TempDir(), "slow"), filepath.Join(t.TempDir(), "begun")
+	script := fmt.Sprintf("#!/bin/sh\nif [ -e '%s' ]; then touch '%s'; sleep 4; fi\nexec '%s' \"$@\"\n", slow, begun, f.bear.Path)
+	f.config.BearCLI = filepath.Join(t.TempDir(), "bearcli")
+	if err := os.WriteFile(f.config.BearCLI, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	url, stop := f.serve()
+	res, err := f.post(t.Context(), url, "tools/list", "{}") // the tools are known from here on
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatal(res, err)
+	}
+	res.Body.Close()
+
+	if err := os.WriteFile(slow, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, hangUp := context.WithCancel(t.Context())
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		if res, err := f.post(ctx, url, "tools/call", `{"name":"append_to_note","arguments":{"id":"N1","content":"new"}}`); err == nil {
+			res.Body.Close()
+		}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(begun); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the change does not begin")
+		}
+	}
+	hangUp()
+	<-gone
+	stop()
+	if got := f.bear.Get("N1").Content; !strings.Contains(got, "new") {
+		t.Errorf("the bridge stopped in the middle of a change: %q", got)
+	}
+}
+
+// launchd kills a job after its ExitTimeOut.
+func TestStopEndsBeforeLaunchdKills(t *testing.T) {
+	data, err := files.Deploy.ReadFile("deploy/server.plist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`<key>ExitTimeOut</key>\s*<integer>(\d+)</integer>`).FindSubmatch(data)
+	if m == nil {
+		t.Fatal("deploy/server.plist has no ExitTimeOut")
+	}
+	if s, _ := strconv.Atoi(string(m[1])); time.Duration(s)*time.Second <= bridge.LongestStop {
+		t.Errorf("ExitTimeOut is %d seconds, but a stop can take %s", s, bridge.LongestStop)
+	}
 }
 
 func TestServeListensAndStops(t *testing.T) {

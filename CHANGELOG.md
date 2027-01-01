@@ -2,6 +2,18 @@
 
 All notable changes to bear-bridge. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2027-01-01
+
+### Changed
+
+- The README explains every command and every setting in `config.json`.
+
+### Fixed
+
+- `bear-bridge restart` and `bear-bridge setup` could fail with "Bootstrap failed: 5: Input/output error" and leave a background job switched off. They now wait long enough for the old one to stop.
+- When one background job does not start, `restart` and `setup` still start the others, and say which one failed.
+- The bridge stops within a few seconds when an agent only keeps a connection open. A change that has begun is still finished first.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added
@@ -49,6 +61,7 @@ The first release.
 - A reviewed list of allowed tools. Deleting attachments and changing tags across notes are off.
 - `setup`, `doctor`, `token add`, `token remove` and `restart`, and a Homebrew formula.
 
+[0.2.1]: https://github.com/TobiasPrt/bear-bridge/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/TobiasPrt/bear-bridge/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/TobiasPrt/bear-bridge/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/TobiasPrt/bear-bridge/compare/v0.1.0...v0.1.1

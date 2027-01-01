@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,38 +70,56 @@ func (e *Env) installAgents(ctx context.Context, c config.Config, cloudflared st
 		if err := os.WriteFile(e.agentFile(a.label), data, 0o600); err != nil {
 			return err
 		}
+	}
+	var failed []error
+	for _, a := range agents {
 		if err := e.startAgent(ctx, a.label); err != nil {
-			return fmt.Errorf("%s (%s): %w", a.label, a.what, err)
+			failed = append(failed, fmt.Errorf("%s (%s): %w", a.label, a.what, err))
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
+
+// startTries is how often launchd is asked to start a job, once a second. It
+// refuses while the old one is still stopping. That can take as long as the
+// ExitTimeOut in the job's file, so this is more than twice as long.
+const startTries = 45
 
 func (e *Env) startAgent(ctx context.Context, label string) error {
 	domain := fmt.Sprintf("gui/%d", e.UID)
 	_, _ = e.Run(ctx, "/bin/launchctl", "bootout", domain+"/"+label) // not loaded is fine
 	var out []byte
 	var err error
-	for range 15 { // launchd refuses while the old one is still stopping
+	for range startTries {
 		if out, err = e.Run(ctx, "/bin/launchctl", "bootstrap", domain, e.agentFile(label)); err == nil {
 			return nil
 		}
 		e.Sleep(time.Second)
 	}
-	return fmt.Errorf("launchd did not start it: %s", strings.TrimSpace(string(out)))
+	reason, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n") // below it is advice that does not fit
+	return fmt.Errorf("launchd did not start it: %s", reason)
 }
 
-// Restart restarts everything, for example after an update.
+// Restart restarts everything, for example after an update. When one job does
+// not start, the others are restarted all the same.
 func (e *Env) Restart(ctx context.Context) error {
-	e.UI.Gap()
 	for _, a := range agents {
 		if _, err := os.Stat(e.agentFile(a.label)); err != nil {
 			return fmt.Errorf("%s is not installed, run \"bear-bridge setup\" first", a.label)
 		}
+	}
+	e.UI.Gap()
+	var failed []string
+	for _, a := range agents {
 		if err := e.waiting("Restart "+a.label, func() error { return e.startAgent(ctx, a.label) }); err != nil {
-			return err
+			e.UI.Warn("%s (%s): %s", a.label, a.what, err)
+			failed = append(failed, a.label)
+			continue
 		}
 		e.UI.Done("%s restarted (%s)", a.label, a.what)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%s did not start, run \"bear-bridge restart\" again", strings.Join(failed, ", "))
 	}
 	e.UI.End()
 	return nil

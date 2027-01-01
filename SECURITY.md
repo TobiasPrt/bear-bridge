@@ -22,6 +22,7 @@ This is a spare-time project. There is no guaranteed response time. Only the new
 | --- | --- |
 | Settings: address, email address, ids | `config.json`, readable by you only |
 | Key of the tunnel | `tunnel-token`, readable by you only |
+| Settings of the tunnel program, without anything personal | `cloudflared.yml`, readable by you only |
 | Earlier versions of notes, as plain text | `history/`, readable by you only |
 | Log without note text, titles, tokens and email addresses | `logs/`, readable by you only |
 | Cloudflare API token | nowhere |
