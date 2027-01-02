@@ -94,7 +94,8 @@ struct Tabs: View {
 struct Board<Inside: View, Left: View, Right: View>: View {
     var title: String
     var lead = ""
-    var art: Art? // beside the text
+    var art: Art? // beside the text, in the middle of what is left
+    var width: CGFloat = 444 // of the text, when there is a drawing beside it
     var trees: CGFloat? // below it
     var tabs = false
     @ViewBuilder var inside: Inside
@@ -105,14 +106,14 @@ struct Board<Inside: View, Left: View, Right: View>: View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottomLeading) {
                 if let trees { Trees(height: trees).padding(.bottom, 14) }
-                if let art { art.view.position(x: 694, y: 0).frame(width: 880, height: 0).offset(y: -32 - art.size.height / 2) }
+                if let art { art.view.position(x: (64 + width + 880) / 2, y: 0).frame(width: 880, height: 0).offset(y: -32 - art.size.height / 2) }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(.system(size: 28, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: 752, alignment: .leading)
                     if !lead.isEmpty { Text(lead).font(.system(size: 17)).foregroundStyle(Color(hex: 0x524C4A)).padding(.top, 8).fixedSize(horizontal: false, vertical: true) }
                     inside.padding(.top, tabs ? 18 : 24)
                 }
-                .frame(width: art == nil ? 752 : 444, alignment: .leading)
+                .frame(width: art == nil ? 752 : width, alignment: .leading)
                 .padding(.top, tabs ? 26 : 34).padding(.leading, 64)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -161,7 +162,8 @@ struct Middle<Inside: View>: View {
     }
 }
 
-/// The button for the next step. It shows when the app is still working.
+/// The button for the next step. It turns a spinner while the app waits for
+/// something, and is grey when the person has to do something first.
 struct Next: View {
     var title = "Continue"
     var busy = false
@@ -169,10 +171,7 @@ struct Next: View {
     var action: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            if busy { Spinner(size: 22) }
-            Button(title, action: action).buttonStyle(Push(kind: .main)).disabled(busy || !ready).keyboardShortcut(.defaultAction)
-        }
+        Button(title, action: action).buttonStyle(Push(kind: .main, busy: busy)).disabled(busy || !ready).keyboardShortcut(.defaultAction)
     }
 }
 

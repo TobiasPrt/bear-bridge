@@ -93,6 +93,7 @@ curl -X POST 'http://127.0.0.1:18376/standin?bear=closed&sleep=on'
 | `sleep=on` | this Mac may sleep |
 | `login=off`, `accounts=two`, `domain=off`, `name=off` | what the Cloudflare account has |
 | `tunnel=off` | the private line is down |
+| `permission=off` | the sign-in may not create the front door |
 | `refuse=POST /accounts` | Cloudflare refuses what contains this; empty ends it |
 | `wait=500`, `slow=5` | each answer takes 500 ms; the address needs a moment |
 | `release=9.0.0` | GitHub has this version |

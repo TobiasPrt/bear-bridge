@@ -69,7 +69,7 @@ func (j *installation) part(ctx context.Context, id, what string, run func(conte
 			continue
 		}
 		if err != nil {
-			e.tell(id, stateFailed, what, object{"error": err.Error()})
+			e.tell(id, stateFailed, what, object{"error": e.why(err).Error()})
 			return e.explain(what, err)
 		}
 		switch {

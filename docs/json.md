@@ -2,7 +2,9 @@
 
 Add `--json` to a command, such as `bear-bridge setup --json`. It does the same steps as in the terminal, but talks in JSON: one object per line, in UTF-8. The command writes events to its standard output and reads answers from its standard input.
 
-`bear_lock`, `bear_pro` and `icloud` are in Bear's own settings, which macOS protects. Only with `bear-bridge check --bear-settings --json`, and the same for `setup` and `doctor`, they are read. Explain to the person first what macOS will ask. Without the option, macOS asks nothing. The Mac app never uses it.
+`bear_pro` and `icloud` are in Bear's own settings, which macOS protects. Only with `bear-bridge check --bear-settings --json`, and the same for `setup` and `doctor`, they are read. Explain to the person first what macOS will ask. Without the option, macOS asks nothing. The Mac app never uses it.
+
+`bear_lock` needs no option. While Bear's app lock is on, Bear refuses everything, so the lock is off (`done`) when the notes can be read. It is `failed` when Bear says that the lock is on, and `unknown` when Bear cannot be read for another reason. Only then the option looks for the lock in Bear's settings too.
 
 It works with `check`, `setup`, `doctor`, `doctor --cloudflare`, `token add`, `token remove <name>`, `token list`, `restart`, `remove`, `jobs`, `take-over` and `keep-bear`. The Mac app uses nothing else.
 
@@ -64,8 +66,8 @@ They come in this order. Those marked with * come only when they are needed.
 | Id | Kind | What it is about |
 | --- | --- | --- |
 | `bear_installed`* | `continue` | Bear is missing |
-| `bear_settings`* | `continue` | Bear's app lock is on, or Bear Pro or sync is off. The first time it also comes when bear-bridge does not know. The checks before it say which. The person can go on without a change. |
-| `bear_readable`* | `continue` | Bear is locked or too old |
+| `bear_readable`* | `continue` | Bear's app lock is on, or Bear is too old. The check `bear_lock` says more. |
+| `bear_settings`* | `continue` | Bear Pro or sync is off. The first time it also comes when bear-bridge does not know. The checks before it say which. The person can go on without a change. |
 | `sign_in` | `choice` | `browser` or `token`. After `browser`, an `open` event with the page follows. |
 | `api_token`* | `secret` | After `token`. `permissions` lists what it needs. |
 | `account`* | `choice` | There are several Cloudflare accounts |

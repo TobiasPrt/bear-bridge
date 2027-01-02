@@ -45,7 +45,7 @@ All files are in `~/Library/Application Support/bear-bridge`.
 
 Notes are read and changed only with Bear's own command line tool. The Mac app reads nothing else of Bear and never asks for access to Bear's folders.
 
-In the Terminal, with `--bear-settings`, bear-bridge also looks in Bear's two settings files whether the app lock is on, whether Bear Pro is active, and whether and when iCloud sync ran. Without this option it does not. It changes nothing there and keeps nothing of it. macOS wants your permission for this, and has no smaller one than reading and changing everything in Bear's two folders. Leave the option out if you do not want that, and look at these settings yourself.
+In the Terminal, with `--bear-settings`, bear-bridge also looks in Bear's settings files whether Bear Pro is active, and whether and when iCloud sync ran. Only when Bear cannot be read, it also looks there whether the app lock is on. Without this option it does not. It changes nothing there and keeps nothing of it. macOS wants your permission for this, and has no smaller one than reading and changing everything in Bear's two folders. Leave the option out if you do not want that, and look at these settings yourself.
 
 ## The Mac app
 

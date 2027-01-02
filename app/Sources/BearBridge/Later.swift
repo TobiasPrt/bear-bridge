@@ -59,8 +59,8 @@ extension Model {
             switch event.id {
             case "bear_installed": return Row(id: "bear", mark: .bad, title: "Bear is missing", button: "Open App Store", action: Opener.appStore)
             case "bear_running": return Row(id: "bear", mark: .bad, title: "Bear is closed", button: "Start Bear", main: true, action: self.startBear)
-            case "bear_lock": return Row(id: "bear", mark: .bad, title: "Bear is locked", detail: "In Bear: Settings, General, “Lock at launch and when inactive”.", button: "Open Bear", action: Opener.bear)
-            case "bear_readable": return Row(id: "bear", mark: .bad, title: "Bear cannot be read", detail: "Is it locked, or too old?", button: "Open Bear", action: Opener.bear)
+            case "bear_lock": return Row(id: "bear", mark: .bad, title: "Bear’s app lock is on", detail: "Switch it off in Bear: Settings, General.", button: "Open Bear", action: Opener.bear)
+            case "bear_readable": return Row(id: "bear", mark: .bad, title: "Bear cannot be read", detail: "Is its app lock on, or is it too old?", button: "Open Bear", action: Opener.bear)
             case "bear_pro": return Row(id: "bear", mark: .bad, title: "No Bear Pro", detail: "Without it, notes do not sync.", button: "Open Bear", action: Opener.bear)
             case "icloud": return Row(id: "bear", mark: .bad, title: "iCloud sync is off", detail: "In Bear: Settings, Sync.", button: "Open Bear", action: Opener.bear)
             default:

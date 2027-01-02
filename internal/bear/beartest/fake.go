@@ -40,6 +40,7 @@ type db struct {
 	Calls []Call  `json:"calls"`
 	Next  int     `json:"next"`
 	Odd   bool    `json:"odd"`
+	Lock  AppLock `json:"lock"`
 }
 
 // Call is one call that reached the fake.
@@ -133,6 +134,24 @@ func (f *Fake) Calls() []Call {
 // could.
 func (f *Fake) AnswerOddly() { update(f.file, func(d *db) { d.Odd = true }) }
 
+// AppLock is how the fake refuses everything while Bear's app lock is on. It is
+// not known which of the two Bear does.
+type AppLock string
+
+const (
+	Unlocked      AppLock = ""
+	LockedAtStart AppLock = "start"   // bearcli says it and ends
+	LockedAnswers AppLock = "answers" // each tool refuses
+)
+
+const (
+	appLockCode = "app_lock_enabled"
+	appLockText = "Bear’s app lock is enabled; disable it in Bear’s settings to use the CLI."
+)
+
+// LockApp switches Bear's app lock on or off.
+func (f *Fake) LockApp(l AppLock) { update(f.file, func(d *db) { d.Lock = l }) }
+
 // Overlapped says whether two writes ever ran at the same time.
 func (f *Fake) Overlapped() bool {
 	_, err := os.Stat(f.file + ".overlap")
@@ -169,6 +188,11 @@ func Main() {
 		return
 	}
 	s := &server{file: file}
+	update(file, func(d *db) { s.lock = d.Lock })
+	if s.lock == LockedAtStart {
+		fmt.Fprintln(os.Stderr, "Error: "+appLockText)
+		os.Exit(1)
+	}
 	for _, a := range os.Args[1:] {
 		if v, ok := strings.CutPrefix(a, "--exclude-tags="); ok {
 			s.exclude = strings.Split(v, ",")
@@ -187,6 +211,7 @@ func Main() {
 type server struct {
 	file          string
 	exclude, only []string
+	lock          AppLock
 }
 
 type refusal struct{ code, message string }
@@ -519,6 +544,10 @@ func (s *server) call(name string, readOnly bool, a map[string]any, run func(*db
 	var err error
 	update(s.file, func(d *db) {
 		d.Calls = append(d.Calls, Call{name, a})
+		if s.lock != Unlocked {
+			err = refusal{appLockCode, appLockText}
+			return
+		}
 		out, err = run(d, a)
 	})
 	if err != nil {

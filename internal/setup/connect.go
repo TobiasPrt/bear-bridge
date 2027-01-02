@@ -125,13 +125,22 @@ func (e *Env) apiToken(ctx context.Context, command string, permissions []string
 	return e.client(token), nil
 }
 
+// why says what a refusal means when Cloudflare's own words do not. It stays on
+// one line, for the app.
+func (e *Env) why(err error) error {
+	if e.signedIn && cloudflare.Forbidden(err) {
+		return fmt.Errorf("The Cloudflare sign-in is missing a permission for this. Please report it. (%w)", err)
+	}
+	return err
+}
+
 // explain adds what to do to an error of the API.
 func (e *Env) explain(what string, err error) error {
 	switch {
 	case !cloudflare.Forbidden(err):
 		return fmt.Errorf("%s: %w", what, err)
 	case e.signedIn:
-		return fmt.Errorf("%s: %w\nYour sign-in may not do this. Check that you are an administrator of this Cloudflare account, then try again. If it stays like this, use an API token", what, err)
+		return fmt.Errorf("%s: %w\nIf you are not an administrator of this Cloudflare account, that may be why. Until it is fixed, you can use an API token", what, e.why(err))
 	}
 	return fmt.Errorf("%s: %w\nThe token was not accepted for this. Check that it is copied completely, has all listed permissions, covers this account and domain, and that its start date is not in the future", what, err)
 }

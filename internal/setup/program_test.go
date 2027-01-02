@@ -357,3 +357,22 @@ func TestTokenListAndCheckInATerminal(t *testing.T) {
 	f.shows("✓ Bear is installed", "✓ This Mac stays awake", "✓ Bear Pro is active", "✓ iCloud sync is on", "✓ Bear's app lock is off")
 	f.record("check.txt")
 }
+
+// A sign-in that may only edit Workers cannot make the front door. The failed
+// step says so, and that it is worth a report.
+func TestProgramSignInLacksAPermission(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.api.Edit(func() { f.api.Lacks = "workers-scripts.admin" })
+	events := f.program("setup-lacks-permission", func() error { return f.env.Setup(t.Context()) }, f.clicks(map[string][]any{}))
+	f.ended(events, "not_allowed")
+	e := lastCheck(events, "door")
+	if said, _ := e["error"].(string); e["state"] != stateFailed || !strings.Contains(said, "missing a permission") || !strings.Contains(said, "report it") ||
+		!strings.Contains(said, "No access to the specified resource") || strings.Contains(said, "\n") {
+		t.Errorf("door: %v", e)
+	}
+	f.closed()
+
+	// An API token has another permission, which is enough.
+	f.setup(append([]string{"2", cftest.Token}, onFreeAddress[1:]...)...)
+}

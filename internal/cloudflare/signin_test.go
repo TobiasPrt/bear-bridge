@@ -78,7 +78,7 @@ func TestSignInRequest(t *testing.T) {
 	q := u.Query()
 	for k, want := range map[string]string{
 		"response_type": "code", "client_id": "043e2f9826b6f91004dd77156a04a15e", "redirect_uri": page + "callback", "code_challenge_method": "S256",
-		"scope": "workers-scripts.edit workers-routes.write argotunnel.write connectivity-directory.admin access-acct.write access.write access-service-token.write zone.read zone-transform-rules.write dns.write account-settings.read memberships.read user-details.read",
+		"scope": "workers-scripts.admin workers-routes.write argotunnel.write connectivity-directory.admin access-acct.write access.write access-service-token.write zone.read zone-transform-rules.write dns.write account-settings.read memberships.read user-details.read",
 	} {
 		if q.Get(k) != want {
 			t.Errorf("%s: %q, want %q", k, q.Get(k), want)
