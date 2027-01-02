@@ -6,8 +6,8 @@ All notable changes to bear-bridge. The format follows [Keep a Changelog](https:
 
 ### Added
 
-- **A Mac app.** Download it, sign in with Cloudflare, pick an address, and your notes are online. It checks your Mac and Bear, says what to fix, and shows later whether everything works. It connects assistants, adds and removes bots, and takes everything away again. It is signed and checked by Apple, and needs macOS 15 or newer and no Homebrew. If you used Homebrew before, it can take over your setup.
-- You no longer need a domain. Setup gives you a free address, such as `bear.yourname.workers.dev`, or one on your own domain as before.
+- **A Mac app.** Download it, sign in with Cloudflare, pick an address, and your notes are online. It checks your Mac and Bear, says what to fix, and shows later whether everything works. It connects assistants, adds and removes bots, and takes everything away again. It is signed and checked by Apple, and needs macOS 15 or newer and no Homebrew. While you work in the browser, a short list with drawings shows where to click, and you can tick off what is done. If you used Homebrew before, it can take over your setup.
+- You no longer need a domain. Setup gives you a free address, such as `bear.yourname.workers.dev`, or one on your own domain as before. In an account that has no name for free addresses yet, it suggests one that is free, and says at once when the one you type is taken.
 - You sign in with Cloudflare in the browser instead of creating an API token. The access is used once, given back at the end and not stored. An API token still works as the second choice.
 - Setup tests the whole way at the end, from the internet to your Mac.
 - `bear-bridge check` tells you whether your Mac is ready, `bear-bridge token list` shows your bots, and `bear-bridge remove` takes everything away from your Mac and from Cloudflare. The saved versions of notes stay unless you choose otherwise.
@@ -16,6 +16,7 @@ All notable changes to bear-bridge. The format follows [Keep a Changelog](https:
 - `bear-bridge jobs` shows which version runs in the background, and `bear-bridge take-over` changes it to this one.
 - Setup and `doctor` warn you when your Mac goes to sleep by itself.
 - Cloudflare's login page gets the look of bear-bridge, unless you designed it yourself.
+- Where something goes wrong, the app and the Terminal say where to get help: by email to bear-bridge@grzzly-enterprises.com or on GitHub. The app fills in the message, and you send it.
 
 ### Changed
 

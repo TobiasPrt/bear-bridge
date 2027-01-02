@@ -36,6 +36,37 @@ final class ReportTests: XCTestCase {
     }
 }
 
+final class HelpTests: XCTestCase {
+    func testTheEmailHasTheDetailsOfTheReportAndNothingPersonal() throws {
+        let problem = Problem(place: "Setup", step: "Front door", error: "1 + 1 & more for owner@example.com at bear.example.com", code: "error")
+        let mail = problem.mail(version: "1.0.0", secrets: ["bear.example.com"])
+        XCTAssertTrue(mail.hasPrefix("mailto:bear-bridge@grzzly-enterprises.com?"))
+        XCTAssertFalse(mail.contains("+") || mail.contains(" "))
+        let query = try XCTUnwrap(URLComponents(string: mail)?.queryItems)
+        let fields = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(fields["subject"], "Bear Bridge: Setup stopped at: Front door")
+        let body = try XCTUnwrap(fields["body"])
+        XCTAssertTrue(body.contains("1 + 1 & more for (email) at …"), body)
+        XCTAssertTrue(body.contains("Code: error\r\nBear Bridge 1.0.0, macOS "), body)
+        XCTAssertFalse(body.contains("owner") || body.contains("example"), body)
+    }
+}
+
+final class AnswersTests: XCTestCase {
+    func testAnswersAreKeptForAnotherRun() {
+        var before = SetupState()
+        (before.word, before.own, before.domain, before.who, before.days) = ("notes", true, "example.com", "owner@example.com", "90")
+        before.askedAddress = true
+        before.verdict["notes.example.com"] = ""
+        var next = SetupState()
+        next.keep(before)
+        XCTAssertEqual(next.host, "notes.example.com")
+        XCTAssertEqual([next.who, next.days], ["owner@example.com", "90"])
+        XCTAssertTrue(next.askedAddress)
+        XCTAssertNil(next.hostSays) // it is looked up again
+    }
+}
+
 final class ReleaseTests: XCTestCase {
     func testNewer() {
         XCTAssertTrue(Release.newer("1.0.0", than: "0.2.1"))

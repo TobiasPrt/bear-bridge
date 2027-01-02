@@ -21,6 +21,8 @@ struct SetupState {
     var domain = ""
     var wordIsTaken = false // so the word of a free address can be changed
     var verdict: [String: String] = [:] // what was said about an address; empty is fine
+    var unchecked: Set<String> = [] // fine, but nobody could confirm it
+    var nameNote = "" // why the name is another one now
     var takeText = ""
 
     // Who may sign in
@@ -30,6 +32,7 @@ struct SetupState {
     var daysError = ""
 
     var wants = Page.signedIn // where the person wants to go
+    var returns = false // to the address, after a failure
     var back = false
     var askedAddress = false
     var answeredWho = ""
@@ -46,11 +49,16 @@ struct SetupState {
 
 /// The setup, from the sign-in to the test.
 extension Model {
-    func startSetup(automatic: Bool = false) {
-        let chosen = setup.chosen
+    func startSetup(automatic: Bool = false, returns: Bool = false) {
+        let before = setup
         setup = SetupState()
+        setup.name = before.name // the same suggestion again
         setup.automatic = automatic
-        setup.chosen = automatic ? chosen : nil
+        if automatic || returns { setup.keep(before) }
+        if returns {
+            setup.returns = true
+            setup.wants = .address
+        }
         problem = nil
         page = .browser
         signInPage = ""
@@ -61,6 +69,14 @@ extension Model {
         run(["setup"], onEvent: setupEvent, onEnd: setupEnd)
     }
 
+    /// One step back after a failure. The command has ended, so it starts again
+    /// and stops where the answers can be changed.
+    func backFromSetupFailure() {
+        if setup.askedAddress { return startSetup(returns: true) }
+        stop()
+        if setup.automatic { show(.status) } else { page = .account }
+    }
+
     private func setupEvent(_ event: Event) {
         if signIn(event) { return }
         switch event.kind {
@@ -68,6 +84,7 @@ extension Model {
             ask(event)
         case "checked":
             setup.verdict[event["value"]] = event.flag("ok") ? "" : event["error"]
+            if event.flag("unsure") { setup.unchecked.insert(event["value"]) } else { setup.unchecked.remove(event["value"]) }
             if event["error"].hasPrefix("Already used"), !setup.own, event["value"] == setup.host { setup.wordIsTaken = true }
         case "open":
             if event.id == "zero_trust" { setup.loginPage = event["url"] }
@@ -92,6 +109,7 @@ extension Model {
             setup.account = event["account"]
             setup.email = event["email"]
             secrets.formUnion([setup.account, setup.email])
+            if setup.returns { break } // on to the address
             if setup.automatic || page == .accounts { setup.wants = .login } else { page = .signedIn }
         case "zero_trust" where state == "done":
             let waited = page == .loginWait
@@ -102,7 +120,7 @@ extension Model {
                 page = .loginOn
                 Opener.comeBack()
             }
-        case "policy", "bot", "history":
+        case "policy", "bot", "history", "login_design":
             if state == "warning" { setup.notes.append(event["text"]) }
         default:
             break
@@ -121,7 +139,8 @@ extension Model {
             page = .accounts
         case "zero_trust":
             setup.login = .off
-            if setup.automatic, page == .browser { setup.wants = .login }
+            if setup.returns || setup.automatic && page == .browser { setup.wants = .login }
+            setup.returns = false
         case "address":
             askAddress(event)
         case "take_over":
@@ -174,9 +193,21 @@ extension Model {
             if setup.own { setup.domain = String(rest) }
         }
         setup.askedAddress = true
+        setup.returns = false
         if setup.domain.isEmpty { setup.domain = setup.domains.first ?? "" }
+        if setup.subdomain.isEmpty, setup.name.isEmpty { setup.name = event["suggestion"] }
         if !event["error"].isEmpty {
-            setup.verdict[setup.host] = event["error"]
+            let taken = event["taken"]
+            if !taken.isEmpty, setup.name.trimmingCharacters(in: .whitespaces).lowercased() == taken {
+                // The name was taken after all. Another one takes its place.
+                setup.verdict[setup.host] = "That name is taken. Try another one"
+                if !event["suggestion"].isEmpty {
+                    setup.name = event["suggestion"]
+                    setup.nameNote = event["error"] + "."
+                }
+            } else {
+                setup.verdict[setup.host] = event["error"]
+            }
             setup.wants = .address
         }
         busy = false
@@ -253,6 +284,8 @@ extension Model {
     }
 
     func takeAddressOfScreen() {
+        secrets.formUnion([setup.host, setup.name.trimmingCharacters(in: .whitespaces)]) // not for a report
+        setup.nameNote = ""
         busy = true
         setup.wants = .who
         answer(setup.host)
@@ -363,7 +396,7 @@ extension Model {
                 return
             }
             let title = code == "sign_in_port" ? "The sign-in cannot start" : code == "moved_back" ? "Nothing changed" : "That did not work"
-            fail(title, problem!) { self.startSetup(automatic: self.setup.automatic) }
+            fail(title, problem!, back: backFromSetupFailure) { self.startSetup(automatic: self.setup.automatic) }
         }
     }
 
@@ -390,6 +423,12 @@ extension Model {
 }
 
 extension SetupState {
+    /// What the person has answered, for another run of the command.
+    mutating func keep(_ before: SetupState) {
+        (word, own, domain, who, days) = (before.word, before.own, before.domain, before.who, before.days)
+        (askedAddress, chosen) = (before.askedAddress, before.chosen)
+    }
+
     /// The address on the screen, or nothing when it is not complete.
     var host: String {
         let word = self.word.trimmingCharacters(in: .whitespaces).lowercased()

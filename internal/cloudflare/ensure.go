@@ -183,17 +183,11 @@ func (c *Client) loginDesign(ctx context.Context, account string) (org, design o
 	return org, design, err
 }
 
-// setLoginDesign sends the other settings of the organization along as they are:
-// Cloudflare replaces all of them.
-// https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/
+// setLoginDesign changes the look and nothing else. It names the organization,
+// as Cloudflare asks for it, and leaves out every other setting: those stay as
+// they are, and some of what GET returns is refused when it is sent back.
 func (c *Client) setLoginDesign(ctx context.Context, account string, org, design object) error {
-	body := object{}
-	for k, v := range org {
-		body[k] = v
-	}
-	delete(body, "created_at")
-	delete(body, "updated_at")
-	body["login_design"] = design
+	body := object{"name": org["name"], "auth_domain": org["auth_domain"], "login_design": design}
 	return c.change(ctx, "the look of the login page", http.MethodPut, "/accounts/"+account+"/access/organizations", body, nil)
 }
 

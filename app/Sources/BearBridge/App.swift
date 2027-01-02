@@ -18,6 +18,7 @@ struct BearBridgeApp: App {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .help) {
                 Button("Bear Bridge Help") { Opener.open("https://github.com/TobiasPrt/bear-bridge#readme") }
+                Button("Email Us") { Opener.open(Problem(place: "A question", step: "", error: "").mail(version: Model.version)) }
                 Button("Report a Problem") { Opener.open(Problem(place: "The app", step: "", error: "").address(version: Model.version)) }
             }
         }

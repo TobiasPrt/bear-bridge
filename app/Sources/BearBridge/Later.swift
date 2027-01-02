@@ -191,7 +191,7 @@ extension Model {
                 self.botSecret = result
                 self.page = .secret
             case .failed(let code, let text):
-                self.fail("The bot was not added", Problem(place: "Bots", step: "Add bot", error: text, code: code)) { self.page = .bot }
+                self.fail("The bot was not added", Problem(place: "Bots", step: "Add bot", error: text, code: code), back: { self.page = .bot }) { self.page = .bot; self.addBot() }
             }
         }
     }
@@ -207,7 +207,7 @@ extension Model {
             _ = self.signIn(event)
         } onEnd: { outcome in
             if case .failed(let code, let text) = outcome {
-                return self.fail("The bot was not removed", Problem(place: "Bots", step: "Remove bot", error: text, code: code)) { self.removeBot(name) }
+                return self.fail("The bot was not removed", Problem(place: "Bots", step: "Remove bot", error: text, code: code), back: { self.show(.bots) }) { self.removeBot(name) }
             }
             self.bots?.removeAll { $0.name == name }
             self.show(.bots)
@@ -228,7 +228,7 @@ extension Model {
             }
         } onEnd: { outcome in
             if case .failed(let code, let text) = outcome {
-                return self.fail("Not everything is removed", Problem(place: "Remove", step: "Remove", error: text, code: code)) { self.removeAll() }
+                return self.fail("Not everything is removed", Problem(place: "Remove", step: "Remove", error: text, code: code), back: { self.show(.remove) }) { self.removeAll() }
             }
             self.page = .removed
         }

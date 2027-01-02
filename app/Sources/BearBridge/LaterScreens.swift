@@ -48,6 +48,7 @@ struct GuideScreen: View {
             }
         } left: {
             Back { model.page = model.pageBefore }
+            Help(model: model, problem: Problem(place: "Connect", step: agent.rawValue, error: ""), quiet: true)
         } right: {
             Button("Done") { model.show(.status) }.buttonStyle(Push())
             Next(title: open.0, action: open.1)
@@ -179,10 +180,8 @@ struct StatusScreen: View {
         Board(title: model.statusTitle, mayClose: model.nothingBroken, art: bear ? .broken : nil, trees: bear || full ? nil : 97, tabs: true) {
             Rows(rows: rows, tight: true)
         } left: {
-            if problem != nil {
-                Button("Report a problem") { model.problem = problem; model.report() }.buttonStyle(Link1())
-            }
             Button("Check again") { model.checkStatus() }.buttonStyle(Push(busy: model.statusRuns)).disabled(model.statusRuns)
+            if let problem { Help(model: model, problem: problem) }
         } right: {
             Button("Connect an agent") { model.show(.connect) }.buttonStyle(Push())
         }

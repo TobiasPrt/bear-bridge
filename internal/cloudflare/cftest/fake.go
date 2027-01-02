@@ -52,6 +52,7 @@ type API struct {
 	// Workers
 	Sub     string                                                  // the account's name below workers.dev
 	Taken   map[string]bool                                         // names of other accounts
+	TakenIf func(name string) bool                                  // and more of them
 	Scripts map[string]*Script                                      // by name
 	Routes  []object                                                // of the domain
 	Slow    int                                                     // how many requests a new address still fails
@@ -85,7 +86,9 @@ type Script struct {
 // Start starts a fake with Zero Trust switched on. The caller closes it.
 func Start() *API {
 	a := &API{
-		ZeroTrust: true, Org: object{"auth_domain": Team, "name": "example", "session_duration": "24h", "login_design": object{}, "created_at": "2027-01-01T10:00:00Z"},
+		ZeroTrust: true, Org: object{"auth_domain": Team, "name": "example", "session_duration": "24h", "login_design": object{}, "created_at": "2027-01-01T10:00:00Z",
+			// As Cloudflare returns it for a new organization, and refuses it.
+			"service_token_inactivity": object{"enabled": false}},
 		Fail: map[string]int{}, Policies: map[string][]object{}, Configs: map[string]object{},
 		Accounts: []object{{"id": AccountID, "name": "Example account"}},
 		Zones:    []object{{"id": ZoneID, "name": ZoneName, "status": "active", "account": object{"id": AccountID}}},
@@ -234,7 +237,9 @@ func (a *API) api(w http.ResponseWriter, r *http.Request) {
 	a.lookForHoles()
 	if status >= 400 {
 		code := 7003
-		if strings.HasSuffix(r.URL.Path, "/workers/subdomain") && status == 404 {
+		if c, ok := codes[message]; ok {
+			code = c
+		} else if strings.HasSuffix(r.URL.Path, "/workers/subdomain") && status == 404 {
 			code = 10007
 		}
 		reply(status, nil, code, message)
@@ -282,12 +287,29 @@ func (a *API) route(r *http.Request, body object) (int, any, string) {
 	return 404, nil, "no such route"
 }
 
+// What Cloudflare answers where the code matters.
+const (
+	nameTaken  = "Subdomain is unavailable. Please try a different one."
+	nameIsFree = "This subdomain is not registered."
+	badOrg     = "access.api.error.invalid_org_config: service_token_inactivity must include enabled, inactivity_threshold_days, and action"
+)
+
+var codes = map[string]int{nameTaken: 10031, nameIsFree: 10032, badOrg: 12062}
+
+func (a *API) taken(name string) bool { return a.Taken[name] || a.TakenIf != nil && a.TakenIf(name) }
+
 func (a *API) workers(method string, p []string, body object) (int, any, string) {
+	if p[0] == "subdomains" && len(p) == 2 && method == http.MethodGet {
+		if a.taken(p[1]) {
+			return 403, nil, nameTaken
+		}
+		return 404, nil, nameIsFree
+	}
 	if p[0] == "subdomain" {
 		if method == http.MethodPut {
 			name, _ := body["subdomain"].(string)
-			if a.Taken[name] {
-				return 409, nil, "Subdomain is unavailable"
+			if a.taken(name) {
+				return 403, nil, nameTaken
 			}
 			a.Sub = name
 		}
@@ -344,12 +366,16 @@ func (a *API) account(method string, p []string, body object) (int, any, string)
 		if !a.ZeroTrust {
 			return 404, nil, "access.api.error.not_enabled: access is not enabled"
 		}
-		if method == http.MethodPut { // what is missing in it is gone
-			if body["auth_domain"] != Team {
+		if method == http.MethodPut { // it changes what is sent
+			if body["auth_domain"] != Team || body["name"] == nil {
 				return 400, nil, "access.api.error.invalid_request"
 			}
-			body["created_at"] = a.Org["created_at"]
-			a.Org = body
+			if s, ok := body["service_token_inactivity"].(object); ok && len(s) < 3 {
+				return 400, nil, badOrg
+			}
+			org := maps.Clone(a.Org)
+			maps.Copy(org, body)
+			a.Org = org
 		}
 		return 200, a.Org, ""
 	case strings.HasPrefix(path, "access/") && !a.ZeroTrust:

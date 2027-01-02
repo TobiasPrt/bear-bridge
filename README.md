@@ -108,12 +108,17 @@ bear-bridge setup
 
 It goes through four things:
 
-1. **Sign in with Cloudflare.** Your browser opens, and you click on Allow. Setup uses this access once, gives it back at the end and stores nothing.
-2. **An address for your notes.** Take a free one, such as `bear.yourname.workers.dev`, or one on your own domain at Cloudflare, such as `bear.example.com`.
+1. **Sign in with Cloudflare.** Your browser opens, you pick your account and click on Authorize. Setup uses this access once, gives it back at the end and stores nothing.
+2. **An address for your notes.** Take a free one, such as `bear.yourname.workers.dev`, or one on your own domain at Cloudflare, such as `bear.example.com`. If your account has no name for free addresses yet, setup suggests one that is free, and you can type another. Any name you like works.
 3. **Your email address.** Nobody else may sign in.
 4. **Days until you have to sign in again**, from 1 to 365. The default is 30.
 
-If Zero Trust, Cloudflare's login service, is not switched on yet, setup opens the page for it. Choose the Free plan there. Cloudflare asks for a payment card, but charges nothing.
+If Zero Trust, Cloudflare's login service, is not switched on yet, setup opens the page for it:
+
+1. Click **Get started**.
+2. Choose the **Free** plan with **Select plan**.
+3. Add a way to pay. Cloudflare charges nothing.
+4. Click **Continue to Zero Trust**.
 
 Setup also gives Cloudflare's login page the look of bear-bridge. All applications in your account share this page, so setup leaves it alone if you designed it yourself.
 
@@ -383,6 +388,8 @@ bear-bridge is free. You need Bear Pro and a Mac that stays on. Cloudflare's fre
 ## Problems
 
 Run `bear-bridge doctor` first. It finds most problems and says what to do.
+
+If you are stuck, write to bear-bridge@grzzly-enterprises.com or [open an issue](https://github.com/TobiasPrt/bear-bridge/issues). In the app, click "Get help" or "Need help?": it fills in the message for you, and you send it.
 
 <details>
 <summary><strong>The sign-in with Cloudflare does not work</strong></summary>
