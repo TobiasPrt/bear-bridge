@@ -1,0 +1,153 @@
+{
+  "apps": [
+    {
+      "allowed_idps": [
+        "idp-1"
+      ],
+      "app_launcher_visible": false,
+      "aud": "made-up-audience",
+      "destinations": [
+        {
+          "type": "public",
+          "uri": "bear.example.com"
+        }
+      ],
+      "domain": "bear.example.com",
+      "id": "app-2",
+      "name": "bear-bridge bear.example.com",
+      "oauth_configuration": {
+        "dynamic_client_registration": {
+          "allow_any_on_localhost": true,
+          "allow_any_on_loopback": true,
+          "allowed_uris": [
+            "https://claude.ai/api/mcp/auth_callback",
+            "https://claude.com/api/mcp/auth_callback",
+            "https://grok.com/connectors-oauth-exchange-code/",
+            "https://chatgpt.com/connector_platform_oauth_redirect",
+            "https://chatgpt.com/connector/oauth/*",
+            "https://antigravity.google/oauth-callback",
+            "https://antigravity.google.com/oauth/callback",
+            "https://www.perplexity.ai/rest/connections/oauth_callback",
+            "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
+            "https://www.cursor.com/agents/mcp/oauth/callback",
+            "https://vscode.dev/redirect",
+            "https://bot.example.com/callback"
+          ],
+          "enabled": true
+        },
+        "enabled": true,
+        "grant": {
+          "access_token_lifetime": "15m",
+          "session_duration": "4320h"
+        }
+      },
+      "service_auth_401_redirect": true,
+      "session_duration": "24h",
+      "type": "self_hosted"
+    }
+  ],
+  "configs": {
+    "tunnel-4": {
+      "config": {
+        "ingress": [
+          {
+            "hostname": "bear.example.com",
+            "service": "http://127.0.0.1:8379"
+          },
+          {
+            "service": "http_status:404"
+          }
+        ]
+      }
+    }
+  },
+  "idps": [
+    {
+      "config": {},
+      "id": "idp-1",
+      "name": "One-time PIN",
+      "type": "onetimepin"
+    }
+  ],
+  "policies": {
+    "app-2": [
+      {
+        "decision": "allow",
+        "id": "policy-3",
+        "include": [
+          {
+            "email": {
+              "email": "owner@example.com"
+            }
+          }
+        ],
+        "name": "bear-bridge: owner",
+        "precedence": 1
+      },
+      {
+        "decision": "non_identity",
+        "id": "policy-9",
+        "include": [
+          {
+            "service_token": {
+              "token_id": "token-8"
+            }
+          }
+        ],
+        "name": "bear-bridge: token my-bot",
+        "precedence": 2
+      }
+    ]
+  },
+  "records": [
+    {
+      "comment": "bear-bridge",
+      "content": "tunnel-4.cfargotunnel.com",
+      "id": "record-7",
+      "name": "bear.example.com",
+      "proxied": true,
+      "ttl": 1,
+      "type": "CNAME"
+    }
+  ],
+  "ruleset": {
+    "id": "ruleset-5",
+    "kind": "zone",
+    "name": "default",
+    "phase": "http_response_headers_transform",
+    "rules": [
+      {
+        "action": "rewrite",
+        "action_parameters": {
+          "headers": {
+            "X-Robots-Tag": {
+              "operation": "set",
+              "value": "noindex, nofollow"
+            }
+          }
+        },
+        "description": "bear-bridge: keep bear.example.com out of search engines",
+        "enabled": true,
+        "expression": "http.host eq \"bear.example.com\"",
+        "id": "rule-6",
+        "ref": "bear_bridge_noindex_bear_example_com"
+      }
+    ]
+  },
+  "tokens": [
+    {
+      "client_id": "made-up-client-1.access",
+      "duration": "8760h",
+      "expires_at": "2099-01-01T21:59:24Z",
+      "id": "token-8",
+      "name": "bear-bridge my-bot"
+    }
+  ],
+  "tunnels": [
+    {
+      "config_src": "cloudflare",
+      "id": "tunnel-4",
+      "name": "bear-bridge bear.example.com"
+    }
+  ]
+}

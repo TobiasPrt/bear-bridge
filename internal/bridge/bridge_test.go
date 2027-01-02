@@ -656,11 +656,12 @@ func TestNoSnapshotNoChange(t *testing.T) {
 	f.bear.Put(beartest.Note{ID: "N1", Content: "# One"})
 	s := f.connect(nil)
 	must(t, s, "append_to_note", map[string]any{"id": "N1", "content": "x"})
-	// As if another git held the repository.
-	lock := filepath.Join(f.dir.History(), ".git", "index.lock")
-	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+	// As if the disk were full.
+	folder := filepath.Join(f.dir.History(), "versions", "N1")
+	if err := os.Chmod(folder, 0o500); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { os.Chmod(folder, 0o700) })
 	f.bear.Calls()
 	before := f.bear.Get("N1")
 	for tool, args := range map[string]map[string]any{"append_to_note": {"content": "y"}, "trash_note": {}, "add_tags": {"tags": []string{"y"}}} {
@@ -670,7 +671,7 @@ func TestNoSnapshotNoChange(t *testing.T) {
 	if after := f.bear.Get("N1"); after.Content != before.Content || after.Location != before.Location || len(changes(f.bear.Calls())) != 0 {
 		t.Errorf("changed without a snapshot: %+v", after)
 	}
-	if err := os.Remove(lock); err != nil {
+	if err := os.Chmod(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	must(t, s, "append_to_note", map[string]any{"id": "N1", "content": "y"})
@@ -896,7 +897,7 @@ func TestServeListensAndStops(t *testing.T) {
 	b := bridge.New(history.Store{Dir: f.dir.History()}, builtIn, slog.New(slog.NewTextHandler(f.log, nil)))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- b.Serve(ctx, f.dir, "1") }()
+	go func() { done <- b.Serve(ctx, f.dir, http.DefaultClient, "1") }()
 	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(f.log.String(), "listening"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("does not listen")
@@ -908,7 +909,7 @@ func TestServeListensAndStops(t *testing.T) {
 	}
 	f.config.Listen = "0.0.0.0:0"
 	f.save()
-	if err := b.Serve(t.Context(), f.dir, "1"); err == nil {
+	if err := b.Serve(t.Context(), f.dir, http.DefaultClient, "1"); err == nil {
 		t.Error("listens on every address")
 	}
 }

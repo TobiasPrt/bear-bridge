@@ -1,17 +1,20 @@
-// Package cftest is a stand-in for the Cloudflare API, for tests. All names
-// and ids are made up.
+// Package cftest is a stand-in for Cloudflare, for tests: its API, its sign-in
+// and what it does with a request to an address. All names and ids are made up.
 package cftest
 
 import (
+	"crypto/rsa"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
-	"testing"
 	"time"
 )
 
@@ -23,35 +26,97 @@ const (
 	ZoneID    = "zone1"
 	ZoneName  = "example.com"
 	Team      = "example-team.cloudflareaccess.com"
+	Email     = "owner@example.com"
+	Subdomain = "example-name"
 )
 
 type object = map[string]any
 
-// API is a fake account with one domain.
+// API is a fake Cloudflare with one account and one domain.
 type API struct {
 	*httptest.Server
 
 	mu     sync.Mutex
-	t      *testing.T
 	next   int
 	writes []string
 
-	ZeroTrust bool              // is Access switched on?
-	Fail      map[string]int    // "METHOD path-suffix" -> status
-	OnFail    func(call string) // runs when Fail hits
+	ZeroTrust bool                  // is Access switched on?
+	Fail      map[string]int        // "METHOD path-suffix" -> status
+	Refuse    func(call string) int // a status other than 0 is the answer to the call
 
-	IDPs, Apps, Tokens, Tunnels, Records []object
-	Policies                             map[string][]object // by app
-	Configs                              map[string]object   // by tunnel
-	Ruleset                              object              // nil: none yet
+	Accounts []object
+	Zones    []object
+	// Workers
+	Sub     string                                                  // the account's name below workers.dev
+	Taken   map[string]bool                                         // names of other accounts
+	Scripts map[string]*Script                                      // by name
+	Routes  []object                                                // of the domain
+	Slow    int                                                     // how many requests a new address still fails
+	Exposed []string                                                // addresses that led to the Mac without a login
+	Origin  func(port int, r *http.Request) (*http.Response, error) // the Mac behind the tunnel
+
+	IDPs, Apps, Tokens, Tunnels, Records, Services []object
+	Policies                                       map[string][]object // by app
+	Configs                                        map[string]object   // by tunnel
+	Ruleset                                        object              // nil: none yet
+
+	// Sign-in
+	Deny    bool              // the person clicks on Cancel
+	Ask     bool              // show a page with two buttons
+	codes   map[string]string // code -> challenge
+	granted map[string]bool   // token -> still valid
+	Revoked int
+
+	key *rsa.PrivateKey
 }
 
-// New starts a fake with Zero Trust switched on.
-func New(t *testing.T) *API {
-	a := &API{t: t, ZeroTrust: true, Fail: map[string]int{}, Policies: map[string][]object{}, Configs: map[string]object{}}
-	a.Server = httptest.NewServer(http.HandlerFunc(a.serve))
+// Script is a Worker.
+type Script struct {
+	Meta     object
+	Source   string
+	Enabled  bool
+	Previews bool
+}
+
+// Start starts a fake with Zero Trust switched on. The caller closes it.
+func Start() *API {
+	a := &API{
+		ZeroTrust: true, Fail: map[string]int{}, Policies: map[string][]object{}, Configs: map[string]object{},
+		Accounts: []object{{"id": AccountID, "name": "Example account"}},
+		Zones:    []object{{"id": ZoneID, "name": ZoneName, "status": "active", "account": object{"id": AccountID}}},
+		Sub:      Subdomain, Taken: map[string]bool{"taken": true}, Scripts: map[string]*Script{},
+		codes: map[string]string{}, granted: map[string]bool{},
+	}
+	a.Origin = func(port int, r *http.Request) (*http.Response, error) {
+		r.URL.Scheme, r.URL.Host = "http", fmt.Sprintf("127.0.0.1:%d", port)
+		return http.DefaultTransport.RoundTrip(r)
+	}
+	a.Server = httptest.NewServer(a)
+	return a
+}
+
+// New starts a fake for a test.
+func New(t interface{ Cleanup(func()) }) *API {
+	a := Start()
 	t.Cleanup(a.Close)
 	return a
+}
+
+// Load fills the fake with what another version made, as JSON.
+func (a *API) Load(data []byte) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.next = 100 // new ids must differ from the ones in data
+	return json.Unmarshal(data, &struct {
+		IDPs     *[]object            `json:"idps"`
+		Apps     *[]object            `json:"apps"`
+		Policies *map[string][]object `json:"policies"`
+		Tunnels  *[]object            `json:"tunnels"`
+		Configs  *map[string]object   `json:"configs"`
+		Records  *[]object            `json:"records"`
+		Ruleset  *object              `json:"ruleset"`
+		Tokens   *[]object            `json:"tokens"`
+	}{&a.IDPs, &a.Apps, &a.Policies, &a.Tunnels, &a.Configs, &a.Records, &a.Ruleset, &a.Tokens})
 }
 
 // Writes returns the changes since the last time, as "METHOD path".
@@ -70,12 +135,46 @@ func (a *API) Edit(f func()) {
 	f()
 }
 
+// Valid says how many tokens of a sign-in still work.
+func (a *API) Valid() (n int) {
+	a.Edit(func() {
+		for _, ok := range a.granted {
+			if ok {
+				n++
+			}
+		}
+	})
+	return n
+}
+
 func (a *API) id(prefix string) string {
 	a.next++
 	return fmt.Sprintf("%s-%d", prefix, a.next)
 }
 
-func (a *API) serve(w http.ResponseWriter, r *http.Request) {
+// ServeHTTP is all of Cloudflare: the API, the sign-in, and the addresses.
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch host := r.Host; {
+	case strings.HasPrefix(r.URL.Path, "/oauth2/"):
+		a.signIn(w, r)
+	case host == "api.cloudflare.com" || strings.HasPrefix(host, "127.0.0.1:") || strings.HasPrefix(host, "localhost:"):
+		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/client/v4")
+		a.api(w, r)
+	default:
+		r.URL.Scheme, r.URL.Host, r.RequestURI = "https", host, ""
+		res, err := a.RoundTrip(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer res.Body.Close()
+		maps.Copy(w.Header(), res.Header)
+		w.WriteHeader(res.StatusCode)
+		_, _ = io.Copy(w, res.Body)
+	}
+}
+
+func (a *API) api(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	reply := func(status int, result any, code int, message string) {
@@ -87,17 +186,21 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(body)
 	}
-	if r.Header.Get("Authorization") != "Bearer "+Token {
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if token != Token && !a.granted[token] {
 		reply(403, nil, 10000, "Authentication error")
 		return
 	}
 	call := r.Method + " " + r.URL.Path
 	for suffix, status := range a.Fail {
 		if method, path, _ := strings.Cut(suffix, " "); method == r.Method && strings.HasSuffix(r.URL.Path, path) {
-			if a.OnFail != nil {
-				a.OnFail(call)
-			}
 			reply(status, nil, 10000, "Authentication error")
+			return
+		}
+	}
+	if a.Refuse != nil {
+		if status := a.Refuse(call); status != 0 {
+			reply(status, nil, 10013, "internal error")
 			return
 		}
 	}
@@ -105,12 +208,26 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		a.writes = append(a.writes, call)
 	}
 	body := object{}
-	if r.Body != nil {
+	if kind, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind == "multipart/form-data" {
+		form, err := multipart.NewReader(r.Body, params["boundary"]).ReadForm(1 << 20)
+		if err == nil && len(form.Value["metadata"]) == 1 && len(form.File["worker.js"]) == 1 {
+			_ = json.Unmarshal([]byte(form.Value["metadata"][0]), &body)
+			if f, err := form.File["worker.js"][0].Open(); err == nil {
+				source, _ := io.ReadAll(f)
+				body["source"] = string(source)
+			}
+		}
+	} else if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 	}
 	status, result, message := a.route(r, body)
+	a.lookForHoles()
 	if status >= 400 {
-		reply(status, nil, 7003, message)
+		code := 7003
+		if strings.HasSuffix(r.URL.Path, "/workers/subdomain") && status == 404 {
+			code = 10007
+		}
+		reply(status, nil, code, message)
 		return
 	}
 	reply(status, result, 0, "")
@@ -120,15 +237,82 @@ func (a *API) route(r *http.Request, body object) (int, any, string) {
 	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	q := r.URL.Query()
 	switch {
-	case r.URL.Path == "/zones":
-		if q.Get("name") == ZoneName {
-			return 200, []object{{"id": ZoneID, "name": ZoneName, "status": "active", "account": object{"id": AccountID}}}, ""
-		}
+	case r.URL.Path == "/user":
+		return 200, object{"id": "user1", "email": Email}, ""
+	case r.URL.Path == "/accounts":
+		return 200, a.Accounts, ""
+	case r.URL.Path == "/memberships":
 		return 200, []object{}, ""
+	case r.URL.Path == "/zones":
+		found := []object{}
+		for _, z := range a.Zones {
+			if q.Get("name") == "" || q.Get("name") == z["name"] {
+				found = append(found, z)
+			}
+		}
+		return 200, found, ""
+	case len(p) >= 3 && p[0] == "accounts" && p[1] == AccountID && p[2] == "workers":
+		return a.workers(r.Method, p[3:], body)
 	case len(p) >= 3 && p[0] == "accounts" && p[1] == AccountID:
 		return a.account(r.Method, p[2:], body)
 	case len(p) >= 3 && p[0] == "zones" && p[1] == ZoneID:
 		return a.zone(r, p[2:], body)
+	}
+	return 404, nil, "no such route"
+}
+
+func (a *API) workers(method string, p []string, body object) (int, any, string) {
+	if p[0] == "subdomain" {
+		if method == http.MethodPut {
+			name, _ := body["subdomain"].(string)
+			if a.Taken[name] {
+				return 409, nil, "Subdomain is unavailable"
+			}
+			a.Sub = name
+		}
+		if a.Sub == "" {
+			return 404, nil, "You do not have a workers.dev subdomain."
+		}
+		return 200, object{"subdomain": a.Sub}, ""
+	}
+	if p[0] != "scripts" {
+		return 404, nil, "no such route"
+	}
+	if len(p) == 1 {
+		list := []object{}
+		for _, name := range slices.Sorted(maps.Keys(a.Scripts)) {
+			list = append(list, object{"id": name, "tags": a.Scripts[name].Meta["tags"]})
+		}
+		return 200, list, ""
+	}
+	s := a.Scripts[p[1]]
+	if method == http.MethodPut && len(p) == 2 {
+		if body["main_module"] != "worker.js" || body["source"] == nil {
+			return 400, nil, "the upload is not complete"
+		}
+		if s == nil { // the worst case: a new Worker is online at once
+			s = &Script{Enabled: true, Previews: true}
+			a.Scripts[p[1]] = s
+		}
+		s.Source, _ = body["source"].(string)
+		delete(body, "source")
+		s.Meta = body
+		return 200, object{"id": p[1]}, ""
+	}
+	if s == nil {
+		return 404, nil, "This Worker does not exist on your account."
+	}
+	switch {
+	case method == http.MethodDelete && len(p) == 2:
+		delete(a.Scripts, p[1])
+		return 200, nil, ""
+	case at(p, 2) == "settings":
+		return 200, s.Meta, ""
+	case at(p, 2) == "subdomain":
+		if method == http.MethodPost {
+			s.Enabled, s.Previews = body["enabled"] == true, body["previews_enabled"] == true
+		}
+		return 200, object{"enabled": s.Enabled, "previews_enabled": s.Previews}, ""
 	}
 	return 404, nil, "no such route"
 }
@@ -150,6 +334,9 @@ func (a *API) account(method string, p []string, body object) (int, any, string)
 		}
 		return a.collection(method, &a.Apps, "app", at(p, 2), body)
 	case p[0] == "access" && p[1] == "apps" && p[3] == "policies":
+		if !slices.ContainsFunc(a.Apps, func(o object) bool { return o["id"] == p[2] }) {
+			return 404, nil, "not found"
+		}
 		list := a.Policies[p[2]]
 		for _, other := range list {
 			if other["precedence"] == body["precedence"] && other["id"] != at(p, 4) && method != http.MethodGet && method != http.MethodDelete {
@@ -161,19 +348,34 @@ func (a *API) account(method string, p []string, body object) (int, any, string)
 		return status, result, message
 	case p[0] == "access" && p[1] == "service_tokens":
 		if method == http.MethodPost {
-			n := len(a.Tokens) + 1
-			body["client_id"] = fmt.Sprintf("made-up-client-%d.access", n)
-			body["expires_at"] = time.Now().Add(365 * 24 * time.Hour).UTC().Format(time.RFC3339)
+			a.next++
+			body["client_id"] = fmt.Sprintf("made-up-client-%d.access", a.next)
+			length, err := time.ParseDuration(body["duration"].(string))
+			if err != nil {
+				return 400, nil, "wrong duration"
+			}
+			body["expires_at"] = time.Now().Add(length).UTC().Format(time.RFC3339)
 			status, result, message := a.collection(method, &a.Tokens, "token", "", body)
 			shown := maps.Clone(result.(object))
 			shown["client_secret"] = Secret
 			return status, shown, message
 		}
 		return a.collection(method, &a.Tokens, "token", at(p, 2), body)
-	case p[0] == "cfd_tunnel" && len(p) == 1:
-		return a.collection(method, &a.Tunnels, "tunnel", "", body)
+	case strings.HasPrefix(path, "connectivity/directory/services"):
+		if method == http.MethodPut || method == http.MethodPost {
+			if host, _ := body["host"].(object); host == nil || host["ipv4"] != "127.0.0.1" || body["type"] != "http" {
+				return 400, nil, "the service is not complete"
+			}
+		}
+		status, result, message := a.collection(method, &a.Services, "service", at(p, 3), body)
+		for _, s := range a.Services {
+			s["service_id"] = s["id"]
+		}
+		return status, result, message
 	case p[0] == "cfd_tunnel" && at(p, 2) == "token":
 		return 200, TunnelKey, ""
+	case p[0] == "cfd_tunnel" && at(p, 2) == "connections":
+		return 200, nil, ""
 	case p[0] == "cfd_tunnel" && at(p, 2) == "configurations":
 		if method == http.MethodPut {
 			a.Configs[p[1]] = body
@@ -182,12 +384,16 @@ func (a *API) account(method string, p []string, body object) (int, any, string)
 			return 200, c, ""
 		}
 		return 200, object{"config": nil}, ""
+	case p[0] == "cfd_tunnel":
+		return a.collection(method, &a.Tunnels, "tunnel", at(p, 1), body)
 	}
 	return 404, nil, "no such route"
 }
 
 func (a *API) zone(r *http.Request, p []string, body object) (int, any, string) {
 	switch path := strings.Join(p, "/"); {
+	case p[0] == "workers" && at(p, 1) == "routes":
+		return a.collection(r.Method, &a.Routes, "route", at(p, 2), body)
 	case p[0] == "dns_records":
 		if r.Method == http.MethodGet {
 			list := []object{}

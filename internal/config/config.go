@@ -61,25 +61,29 @@ type Cloudflare struct {
 	ZoneID    string `json:"zone_id"`
 	AppID     string `json:"app_id"`
 	TunnelID  string `json:"tunnel_id"`
+	// Worker is the front door. It is empty in a setup from before 1.0, where
+	// the address leads straight into the tunnel.
+	Worker    string `json:"worker,omitempty"`
+	ServiceID string `json:"service_id,omitempty"`
+	// Version names the settings that setup applied, so that a newer
+	// bear-bridge can tell that they are old.
+	Version string `json:"version,omitempty"`
 }
 
 // Dir is the folder with all files of one installation.
 type Dir string
 
 // DefaultDir is ~/Library/Application Support/bear-bridge.
-func DefaultDir() (Dir, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return Dir(filepath.Join(home, "Library", "Application Support", "bear-bridge")), nil
-}
+func DefaultDir() (Dir, error) { return Instance{Name: DefaultName}.Dir() }
 
 func (d Dir) Config() string       { return filepath.Join(string(d), "config.json") }
 func (d Dir) TunnelToken() string  { return filepath.Join(string(d), "tunnel-token") }
 func (d Dir) TunnelConfig() string { return filepath.Join(string(d), "cloudflared.yml") }
 func (d Dir) History() string      { return filepath.Join(string(d), "history") }
 func (d Dir) Logs() string         { return filepath.Join(string(d), "logs") }
+
+// Programs has the copies that the background jobs of the app run.
+func (d Dir) Programs() string { return filepath.Join(string(d), "programs") }
 
 // Excluded returns the tags that hide a note.
 func (c Config) Excluded() []string {

@@ -2,6 +2,27 @@
 
 All notable changes to bear-bridge. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **A Mac app.** Download it, sign in with Cloudflare, pick an address, and your notes are online. It checks your Mac and Bear, says what to fix, and shows later whether everything works. It connects assistants, adds and removes bots, and takes everything away again. It is signed and checked by Apple, and needs macOS 15 or newer and no Homebrew. If you used Homebrew before, it can take over your setup.
+- You no longer need a domain. Setup gives you a free address, such as `bear.yourname.workers.dev`, or one on your own domain as before.
+- You sign in with Cloudflare in the browser instead of creating an API token. The access is used once, given back at the end and not stored. An API token still works as the second choice.
+- Setup tests the whole way at the end, from the internet to your Mac.
+- `bear-bridge check` tells you whether your Mac is ready, `bear-bridge token list` shows your bots, and `bear-bridge remove` takes everything away from your Mac and from Cloudflare. The saved versions of notes stay unless you choose otherwise.
+- Programs can run the commands with `--json`.
+- If you allow it, bear-bridge finds out by itself whether Bear's app lock is off, Bear Pro is active and iCloud sync is on. macOS asks for your permission. Without it, bear-bridge says where to look.
+- `bear-bridge jobs` shows which version runs in the background, and `bear-bridge take-over` changes it to this one.
+- Setup and `doctor` warn you when your Mac goes to sleep by itself.
+
+### Changed
+
+- Your address leads to a small front door at Cloudflare, behind the login, and from there through a private line to your Mac. The tunnel has no address of its own any more. If you already use bear-bridge, nothing changes until you run `bear-bridge setup` again. Your address, bots, settings, history and the connections of your assistants stay.
+- git is no longer needed. Every saved version of a note is a file of its own. The history of older versions is copied once. The old one stays untouched next to it. Only for this copy git has to be there.
+- The private line needs a network that allows outgoing UDP traffic to port 7844.
+- An API token needs more permissions than before. The README lists them.
+
 ## [0.2.1] - 2027-01-01
 
 ### Changed

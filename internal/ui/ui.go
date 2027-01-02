@@ -85,7 +85,7 @@ func (u *UI) paint(style, text string) string {
 }
 
 // toCopy finds what somebody may want to copy out of a sentence.
-var toCopy = regexp.MustCompile(`https?://[^\s,;)]+|bear-bridge (?:setup|restart|help|doctor(?: --cloudflare)?|token(?: (?:add|remove)(?: [a-z0-9][a-z0-9-]*)?)?)|brew install [a-z]+|xcode-select --install`)
+var toCopy = regexp.MustCompile(`https?://[^\s,;)]+|bear-bridge (?:setup|check|restart|remove|help|doctor(?: --cloudflare)?|token(?: list| (?:add|remove)(?: [a-z0-9][a-z0-9-]*)?)?)|brew (?:un)?install [a-z-]+|xcode-select --install`)
 
 // marked paints what can be copied.
 func (u *UI) marked(text string) string {

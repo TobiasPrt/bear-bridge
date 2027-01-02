@@ -24,6 +24,9 @@ type Client struct {
 	API   string
 	Token string
 	HTTP  *http.Client
+	// Name marks what belongs to this installation. Empty means "bear-bridge".
+	// Only a test setup has another name, so that both leave each other alone.
+	Name string
 	// ReadOnly makes every change fail with a *NeedsSetup, for doctor.
 	ReadOnly bool
 	// Changes counts the changes made so far.
@@ -63,6 +66,14 @@ type Conflict struct{ What string }
 
 func (e *Conflict) Error() string { return e.What + " already uses this address" }
 
+func code(err error) int {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return 0
+}
+
 type object = map[string]any
 
 func (c *Client) get(ctx context.Context, path string, out any) error {
@@ -83,14 +94,17 @@ func (c *Client) change(ctx context.Context, what, method, path string, body, ou
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any) (pages int, err error) {
-	var payload io.Reader
-	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
-			return 0, err
-		}
-		payload = bytes.NewReader(data)
+	if body == nil {
+		return c.send(ctx, method, path, "", nil, out)
 	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return 0, err
+	}
+	return c.send(ctx, method, path, "application/json", bytes.NewReader(data), out)
+}
+
+func (c *Client) send(ctx context.Context, method, path, kind string, payload io.Reader, out any) (pages int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, c.API+path, payload)
@@ -99,8 +113,8 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) (pa
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("User-Agent", "bear-bridge")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if kind != "" {
+		req.Header.Set("Content-Type", kind)
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
@@ -123,6 +137,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) (pa
 	data, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
 	if err != nil {
 		return 0, err
+	}
+	if len(data) == 0 && res.StatusCode < 300 {
+		return 0, nil // nothing to say about something deleted
 	}
 	if err := json.Unmarshal(data, &answer); err != nil {
 		return 0, &Error{Status: res.StatusCode, Message: "the answer is not JSON"}

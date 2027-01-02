@@ -16,36 +16,58 @@ import (
 	"github.com/TobiasPrt/bear-bridge/internal/config"
 )
 
+// The background jobs. Their labels start with the name of the instance.
 const (
-	serverLabel = "bear-bridge.server"
-	tunnelLabel = "bear-bridge.tunnel"
+	bearJob   = "bear"
+	serverJob = "server"
+	tunnelJob = "tunnel"
 )
 
 // agents are the LaunchAgents, in the order in which they start.
-var agents = []struct{ file, label, what string }{
-	{"bear.plist", "bear-bridge.bear", "keeps Bear running"},
-	{"server.plist", serverLabel, "the bridge"},
-	{"tunnel.plist", tunnelLabel, "the tunnel"},
+var agents = []struct{ job, what string }{
+	{bearJob, "keeps Bear running"},
+	{serverJob, "the bridge"},
+	{tunnelJob, "the tunnel"},
 }
 
-func (e *Env) agentFile(label string) string { return filepath.Join(e.AgentsDir, label+".plist") }
+func (e *Env) label(job string) string {
+	name := e.Instance.Name
+	if name == "" {
+		name = config.DefaultName
+	}
+	return name + "." + job
+}
 
-func (e *Env) renderAgent(file string, c config.Config, cloudflared string) ([]byte, error) {
-	tmpl, err := template.ParseFS(files.Deploy, "deploy/"+file)
+func (e *Env) agentFile(job string) string { return filepath.Join(e.AgentsDir, e.label(job)+".plist") }
+
+// renderAgent writes the file of one job. quic is for a tunnel behind the front
+// door, which works only with it.
+func (e *Env) renderAgent(job string, c config.Config, cloudflared string, quic bool) ([]byte, error) {
+	tmpl, err := template.ParseFS(files.Deploy, "deploy/"+job+".plist")
 	if err != nil {
 		return nil, err
 	}
-	values := map[string]string{
+	escaped := func(v string) string {
+		var b bytes.Buffer
+		_ = xml.EscapeText(&b, []byte(v)) // a Buffer takes everything
+		return b.String()
+	}
+	variables := map[string]string{}
+	for k, v := range e.Instance.Variables() {
+		variables[k] = escaped(v)
+	}
+	cloudflared = e.jobPath(cloudflared)
+	values := map[string]any{"QUIC": quic, "Variables": variables, "App": ""}
+	if e.Bundle != "" {
+		values["App"] = AppID
+	}
+	for k, v := range map[string]string{
+		"Label":  e.label(job),
 		"Bridge": e.Bridge, "Cloudflared": cloudflared, "Dir": string(e.Dir), "Logs": e.Dir.Logs(),
 		"TunnelConfig": e.Dir.TunnelConfig(), "TunnelToken": e.Dir.TunnelToken(), "Metrics": c.TunnelMetrics,
 		"Path": filepath.Dir(cloudflared) + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-	}
-	for k, v := range values {
-		var b bytes.Buffer
-		if err := xml.EscapeText(&b, []byte(v)); err != nil {
-			return nil, err
-		}
-		values[k] = b.String()
+	} {
+		values[k] = escaped(v)
 	}
 	var out bytes.Buffer
 	if err := tmpl.Execute(&out, values); err != nil {
@@ -56,28 +78,41 @@ func (e *Env) renderAgent(file string, c config.Config, cloudflared string) ([]b
 
 // installAgents writes the LaunchAgents and (re)starts them, so that a new
 // version and a changed config take effect.
-func (e *Env) installAgents(ctx context.Context, c config.Config, cloudflared string) error {
+func (e *Env) installAgents(ctx context.Context, c config.Config, cloudflared string, quic bool) error {
+	p, err := e.installPrograms()
+	defer p.keep()
+	if err != nil {
+		return fmt.Errorf("the programs could not be copied to %s: %w", short(e.Dir.Programs()), err)
+	}
+	return e.writeAndStart(ctx, c, cloudflared, quic)
+}
+
+func (e *Env) writeAndStart(ctx context.Context, c config.Config, cloudflared string, quic bool) error {
 	for _, dir := range []string{e.AgentsDir, e.Dir.Logs()} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
 	}
 	for _, a := range agents {
-		data, err := e.renderAgent(a.file, c, cloudflared)
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(e.agentFile(a.label), data, 0o600); err != nil {
+		if err := e.writeAgent(a.job, c, cloudflared, quic); err != nil {
 			return err
 		}
 	}
 	var failed []error
 	for _, a := range agents {
-		if err := e.startAgent(ctx, a.label); err != nil {
-			failed = append(failed, fmt.Errorf("%s (%s): %w", a.label, a.what, err))
+		if err := e.startAgent(ctx, a.job); err != nil {
+			failed = append(failed, fmt.Errorf("%s (%s): %w", e.label(a.job), a.what, err))
 		}
 	}
 	return errors.Join(failed...)
+}
+
+func (e *Env) writeAgent(job string, c config.Config, cloudflared string, quic bool) error {
+	data, err := e.renderAgent(job, c, cloudflared, quic)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(e.agentFile(job), data, 0o600)
 }
 
 // startTries is how often launchd is asked to start a job, once a second. It
@@ -85,13 +120,23 @@ func (e *Env) installAgents(ctx context.Context, c config.Config, cloudflared st
 // ExitTimeOut in the job's file, so this is more than twice as long.
 const startTries = 45
 
-func (e *Env) startAgent(ctx context.Context, label string) error {
-	domain := fmt.Sprintf("gui/%d", e.UID)
-	_, _ = e.Run(ctx, "/bin/launchctl", "bootout", domain+"/"+label) // not loaded is fine
+// stopAgent stops a job. One that is not loaded is fine.
+func (e *Env) stopAgent(ctx context.Context, job string) {
+	_, _ = e.Run(ctx, "/bin/launchctl", "bootout", fmt.Sprintf("gui/%d/%s", e.UID, e.label(job)))
+}
+
+// isLoaded says whether launchd has the job.
+func (e *Env) isLoaded(ctx context.Context, job string) bool {
+	_, err := e.Run(ctx, "/bin/launchctl", "print", fmt.Sprintf("gui/%d/%s", e.UID, e.label(job)))
+	return err == nil
+}
+
+func (e *Env) startAgent(ctx context.Context, job string) error {
+	e.stopAgent(ctx, job)
 	var out []byte
 	var err error
 	for range startTries {
-		if out, err = e.Run(ctx, "/bin/launchctl", "bootstrap", domain, e.agentFile(label)); err == nil {
+		if out, err = e.Run(ctx, "/bin/launchctl", "bootstrap", fmt.Sprintf("gui/%d", e.UID), e.agentFile(job)); err == nil {
 			return nil
 		}
 		e.Sleep(time.Second)
@@ -103,24 +148,26 @@ func (e *Env) startAgent(ctx context.Context, label string) error {
 // Restart restarts everything, for example after an update. When one job does
 // not start, the others are restarted all the same.
 func (e *Env) Restart(ctx context.Context) error {
+	e.start("restart", "", nil)
 	for _, a := range agents {
-		if _, err := os.Stat(e.agentFile(a.label)); err != nil {
-			return fmt.Errorf("%s is not installed, run \"bear-bridge setup\" first", a.label)
+		if _, err := os.Stat(e.agentFile(a.job)); err != nil {
+			return fmt.Errorf("%s is not installed, run \"bear-bridge setup\" first", e.label(a.job))
 		}
 	}
 	e.UI.Gap()
 	var failed []string
 	for _, a := range agents {
-		if err := e.waiting("Restart "+a.label, func() error { return e.startAgent(ctx, a.label) }); err != nil {
-			e.UI.Warn("%s (%s): %s", a.label, a.what, err)
-			failed = append(failed, a.label)
+		label := e.label(a.job)
+		if err := e.waiting("job_"+a.job, "Restart "+label, func() error { return e.startAgent(ctx, a.job) }); err != nil {
+			e.warn("job_"+a.job, "%s (%s): %s", label, a.what, err)
+			failed = append(failed, label)
 			continue
 		}
-		e.UI.Done("%s restarted (%s)", a.label, a.what)
+		e.done("job_"+a.job, "%s restarted (%s)", label, a.what)
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("%s did not start, run \"bear-bridge restart\" again", strings.Join(failed, ", "))
 	}
-	e.UI.End()
+	e.finish(nil)
 	return nil
 }

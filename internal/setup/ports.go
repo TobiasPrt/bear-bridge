@@ -29,7 +29,7 @@ func inUse(addr string) bool {
 var jobPID = regexp.MustCompile(`(?m)^\s*pid = (\d+)$`)
 
 // taken returns an error when another program than the job listens on addr.
-func (e *Env) taken(ctx context.Context, label, addr string) error {
+func (e *Env) taken(ctx context.Context, job, addr string) error {
 	if !e.InUse(addr) {
 		return nil
 	}
@@ -37,7 +37,7 @@ func (e *Env) taken(ctx context.Context, label, addr string) error {
 	if err != nil {
 		return err
 	}
-	out, _ := e.Run(ctx, "/bin/launchctl", "print", fmt.Sprintf("gui/%d/%s", e.UID, label))
+	out, _ := e.Run(ctx, "/bin/launchctl", "print", fmt.Sprintf("gui/%d/%s", e.UID, e.label(job)))
 	if m := jobPID.FindSubmatch(out); m != nil {
 		if _, err := e.Run(ctx, "/usr/sbin/lsof", "-nP", "-a", "-p", string(m[1]), "-iTCP:"+port, "-sTCP:LISTEN"); err == nil {
 			return nil
@@ -50,13 +50,13 @@ func (e *Env) taken(ctx context.Context, label, addr string) error {
 // the next free one.
 func (e *Env) pickPorts(ctx context.Context, c *config.Config) error {
 	for _, p := range []struct {
-		what, label string
+		what, job   string
 		addr, other *string
 	}{
-		{"bridge", serverLabel, &c.Listen, &c.TunnelMetrics},
-		{"tunnel", tunnelLabel, &c.TunnelMetrics, &c.Listen},
+		{"bridge", serverJob, &c.Listen, &c.TunnelMetrics},
+		{"tunnel", tunnelJob, &c.TunnelMetrics, &c.Listen},
 	} {
-		if *p.addr != *p.other && e.taken(ctx, p.label, *p.addr) == nil {
+		if *p.addr != *p.other && e.taken(ctx, p.job, *p.addr) == nil {
 			continue
 		}
 		free, err := e.nextFree(*p.addr, *p.other)
@@ -65,7 +65,7 @@ func (e *Env) pickPorts(ctx context.Context, c *config.Config) error {
 		}
 		_, before, _ := net.SplitHostPort(*p.addr)
 		_, after, _ := net.SplitHostPort(free)
-		e.UI.Done("Port %s is used by another program, so the %s gets port %s", before, p.what, after)
+		e.done("ports", "Port %s is used by another program, so the %s gets port %s", before, p.what, after)
 		*p.addr = free
 	}
 	return nil

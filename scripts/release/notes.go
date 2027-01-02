@@ -35,7 +35,25 @@ bear-bridge setup
 ` + "```" + `
 
 The [quick start](` + repository + `#quick-start) says what you need and how to create the Cloudflare token.`
+
+	upgradeApp = "**The app:** download `" + appName + "` below, drag Bear Bridge into Applications, in place of an older one, and open it once.\n\n**With Homebrew:**\n\n" + upgrade
+	installApp = `## How to install
+
+**The app:** download [` + appName + `](` + repository + `/releases/latest/download/` + appName + `), drag Bear Bridge into Applications and open it. It needs macOS 15 or newer.
+
+**With Homebrew:**
+
+` + "```sh" + `
+brew tap TobiasPrt/bear-bridge ` + repository + `
+brew install TobiasPrt/bear-bridge/bear-bridge
+bear-bridge setup
+` + "```" + `
+
+The [quick start](` + repository + `#quick-start) says what you need.`
 )
+
+// lastWithoutApp is the last version before the Mac app.
+var lastWithoutApp = version{0, 2, 1}
 
 // version is X.Y.Z as numbers, so that 0.10.0 comes after 0.9.0.
 type version [3]int
@@ -189,6 +207,10 @@ func sections(text string) []string {
 func (n notes) body() string {
 	if n.version == firstVersion {
 		return n.text + "\n"
+	}
+	upgrade, install := upgrade, install
+	if n.version.compare(lastWithoutApp) > 0 {
+		upgrade, install = upgradeApp, installApp
 	}
 	parts := []string{n.news, howToUpgrade, upgrade}
 	if n.upgrade != "" {

@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/TobiasPrt/bear-bridge/internal/cloudflare/cftest"
 	"github.com/TobiasPrt/bear-bridge/internal/config"
 	"github.com/TobiasPrt/bear-bridge/internal/ui"
 	"github.com/TobiasPrt/bear-bridge/internal/ui/uitest"
@@ -20,6 +20,7 @@ import (
 
 // In a terminal the commands do and say the same as in a pipe.
 func TestTerminalSaysTheSame(t *testing.T) {
+	t.Parallel()
 	words := func(terminal bool) []string {
 		f := newFixture(t)
 		if terminal {
@@ -40,21 +41,22 @@ func TestTerminalSaysTheSame(t *testing.T) {
 			// A question ends with : in a pipe and has › on the next line in a
 			// terminal.
 			text = strings.NewReplacer(" › ", " ", ": ", " ", "[30]", "").Replace(text)
+			text = regexp.MustCompile(`localhost:\d+`).ReplaceAllString(text, "localhost:8976")
 			all = append(all, strings.Fields(text)...)
 		}
-		f.setup("", host, "not an address", email, "", cftest.Token)
+		f.setup("", "2", "", "not an address", email, "")
 		took()
-		f.answer(cftest.Token)
+		f.answer("")
 		if err := f.env.Doctor(t.Context(), true); err != nil {
 			t.Error(err)
 		}
 		took()
-		f.answer(cftest.Token)
+		f.answer("")
 		if err := f.env.TokenAdd(t.Context(), "my-bot"); err != nil {
 			t.Error(err)
 		}
 		took()
-		f.answer(cftest.Token)
+		f.answer("")
 		if err := f.env.TokenRemove(t.Context(), "my-bot"); err != nil {
 			t.Error(err)
 		}
@@ -92,7 +94,8 @@ func (s slow) RoundTrip(r *http.Request) (*http.Response, error) {
 //	go test -c -o /tmp/demo ./internal/setup
 //	BEAR_DEMO=setup /tmp/demo -test.run TestDemo
 //
-// BEAR_DEMO is setup, doctor, problems, token or restart. The API token is
+// BEAR_DEMO is check, setup, upgrade (from version 0.2.1), doctor, problems,
+// token, restart or remove. The browser signs in by itself. The API token is
 // made-up-api-token.
 func TestDemo(t *testing.T) {
 	command := os.Getenv("BEAR_DEMO")
@@ -100,18 +103,28 @@ func TestDemo(t *testing.T) {
 		t.Skip("BEAR_DEMO is not set")
 	}
 	f := newFixture(t)
-	f.env.Version, f.running = "0.2.0", "0.2.0"
-	t.Setenv("HOME", t.TempDir())
+	if command == "upgrade" {
+		f = oldFixture(t)
+	}
+	f.env.Version, f.running = "1.0.0", "1.0.0"
+	f.api.Sub = "yourname"
+	home := filepath.Join(t.TempDir(), "home")
+	t.Setenv("HOME", home)
 	dir, err := config.DefaultDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.env.Dir = dir
-	if err := f.env.Dir.Save(config.Config{BearCLI: f.bear.Path}); err != nil {
+	if err := os.MkdirAll(filepath.Dir(string(dir)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if command != "setup" {
-		f.setup("", host, email, "", cftest.Token)
+	if err := os.Rename(string(f.env.Dir), string(dir)); err != nil {
+		t.Fatal(err)
+	}
+	f.env.Dir = dir
+	switch command {
+	case "check", "setup", "upgrade":
+	default:
+		f.setup(onFreeAddress...)
 	}
 	if command == "problems" {
 		f.foreign[config.DefaultMetrics], f.noBear = true, true
@@ -122,6 +135,7 @@ func TestDemo(t *testing.T) {
 	f.env.ReadSecret = func() (string, error) { return readSecret(f.env.In) }
 	f.env.HTTP.Transport = slow{f}
 	f.env.Sleep = time.Sleep
+	f.env.OpenURL = func(u string) error { go func() { time.Sleep(time.Second); _ = f.browse(u) }(); return nil }
 	run := f.env.Run
 	f.env.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		if filepath.Base(name) == "launchctl" && args[0] == "bootstrap" {
@@ -129,16 +143,16 @@ func TestDemo(t *testing.T) {
 		}
 		return run(ctx, name, args...)
 	}
-	switch command {
-	case "setup":
-		err = f.env.Setup(t.Context())
-	case "token":
-		err = f.env.TokenAdd(t.Context(), "")
-	case "restart":
-		err = f.env.Restart(t.Context())
-	default:
-		err = f.env.Doctor(t.Context(), false)
-	}
+	err = map[string]func() error{
+		"check":    func() error { return f.env.Check(t.Context()) },
+		"setup":    func() error { return f.env.Setup(t.Context()) },
+		"upgrade":  func() error { return f.env.Setup(t.Context()) },
+		"doctor":   func() error { return f.env.Doctor(t.Context(), false) },
+		"problems": func() error { return f.env.Doctor(t.Context(), false) },
+		"token":    func() error { return f.env.TokenAdd(t.Context(), "") },
+		"restart":  func() error { return f.env.Restart(t.Context()) },
+		"remove":   func() error { return f.env.Remove(t.Context()) },
+	}[command]()
 	if err != nil {
 		u := ui.New(os.Stderr)
 		u.Error(err)

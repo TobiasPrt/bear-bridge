@@ -1,0 +1,30 @@
+{
+  "listen": "127.0.0.1:8379",
+  "tunnel_metrics": "127.0.0.1:8378",
+  "host": "bear.example.com",
+  "team_domain": "https://example-team.cloudflareaccess.com",
+  "audience": "made-up-audience",
+  "allowed_emails": [
+    "owner@example.com"
+  ],
+  "service_tokens": [
+    {
+      "name": "my-bot",
+      "id": "token-8",
+      "client_id": "made-up-client-1.access",
+      "expires": "2099-01-01T21:59:24Z"
+    }
+  ],
+  "guide_note_id": "NEW-1",
+  "session_days": 180,
+  "exclude_tags": [
+    "private"
+  ],
+  "bearcli": "/BEARCLI",
+  "cloudflare": {
+    "account_id": "acc1",
+    "zone_id": "zone1",
+    "app_id": "app-2",
+    "tunnel_id": "tunnel-4"
+  }
+}

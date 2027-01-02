@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="#2-install">Download</a> &nbsp;&nbsp;
   <a href="#quick-start">Quick&nbsp;start</a> &nbsp;&nbsp;
   <a href="#connect-claude-chatgpt-gemini-or-grok-to-bear">Connect&nbsp;your&nbsp;assistants</a> &nbsp;&nbsp;
   <a href="#security-and-privacy">Security&nbsp;and&nbsp;privacy</a> &nbsp;&nbsp;
@@ -49,7 +50,7 @@ That makes Bear a second brain you share with your assistants. What one of them 
 
 1. **A Mac that is always on** runs Bear and bear-bridge. Your notes stay in Bear.
 2. **You sign in** with a code sent to your email address.
-3. **Cloudflare**, a service between the internet and your Mac, checks the login and passes requests on through a tunnel that your Mac opens. No port of your Mac is open to the internet.
+3. **Cloudflare**, a service between the internet and your Mac, checks the login. Behind it, a small front door passes requests on through a private line that your Mac opens. No port of your Mac is open to the internet.
 4. **bear-bridge** checks every request again. Before a note is changed, it saves the old version on your Mac.
 
 bear-bridge has no server of its own and collects nothing. What an assistant reads passes through Cloudflare and goes to the company behind that assistant.
@@ -61,7 +62,7 @@ bear-bridge has no server of its own and collects nothing. What an assistant rea
 - **You can hide notes.** Assistants do not see notes that are locked or tagged `#private`.
 - **You set the rules.** Write them in one note in Bear, the "Agent guide". Every assistant gets it, and none can change it.
 - **No risky actions.** Assistants cannot delete attachments, or rename and delete tags across notes. New tools in a Bear update stay off until they are reviewed here.
-- **Help with problems.** `bear-bridge doctor` checks every part and says what to do. `bear-bridge setup` can be run again to repair things.
+- **Help with problems.** The app shows what is wrong and has a button for it. In the Terminal, `bear-bridge doctor` and `bear-bridge setup` do the same.
 
 ## Quick start
 
@@ -69,12 +70,24 @@ bear-bridge has no server of its own and collects nothing. What an assistant rea
 
 - A Mac that is always on, with you logged in. It must not sleep.
 - Bear 3.0.8 or newer on that Mac, with Bear Pro and iCloud sync on, and its app lock off.
-- A domain of your own on Cloudflare. The free plan is enough.
-- [Homebrew](https://brew.sh) and git.
+- A [Cloudflare](https://dash.cloudflare.com/sign-up) account. The free plan is enough. You do not need a domain.
+
+The app and `bear-bridge check` help you with this list.
 
 ### 2. Install
 
-Open the Terminal app on that Mac and run:
+#### With the app
+
+**[Download Bear Bridge for Mac](https://github.com/TobiasPrt/bear-bridge/releases/latest/download/Bear-Bridge.dmg)**
+
+1. Open the file and drag Bear Bridge into Applications.
+2. Open Bear Bridge. It leads you through the setup, step by step.
+
+It needs macOS 15 or newer and brings everything with it. The app comes with version 1.0.0, so before that the link does not work. From then on it is signed, and Apple has checked it for malware, so your Mac opens it without a warning. If your Mac does warn you, do not open it, and [tell us](https://github.com/TobiasPrt/bear-bridge/issues/new/choose). [More about the app](#the-app)
+
+#### Or with the Terminal
+
+It does the same without an app. You need [Homebrew](https://brew.sh):
 
 ```sh
 brew tap TobiasPrt/bear-bridge https://github.com/TobiasPrt/bear-bridge
@@ -83,38 +96,60 @@ brew install TobiasPrt/bear-bridge/bear-bridge
 
 ### 3. Set it up
 
+Click Start in the app, or run this in the Terminal:
+
 ```sh
 bear-bridge setup
 ```
 
 <p align="center">
-  <img src="docs/assets/setup.svg" alt="A run of bear-bridge setup with made-up values. It checks the Mac, asks for an address such as bear.example.com, an email address and the days until the next sign-in, asks for a Cloudflare API token, sets everything up and ends with the address https://bear.example.com/mcp." width="860">
+  <img src="docs/assets/setup.svg" alt="A run of bear-bridge setup with made-up values. It checks the Mac, lets you sign in with Cloudflare, asks for an address such as bear.yourname.workers.dev, an email address and the days until the next sign-in, sets everything up, tests it and ends with the address." width="860">
 </p>
 
-It asks for four things:
+It goes through four things:
 
-1. **An address for your notes**, one level below your domain, such as `bear.example.com`. Nothing else may use it.
-2. **Your email address.** Nobody else may sign in.
-3. **Days until you have to sign in again**, from 1 to 365. The default is 30.
-4. **A Cloudflare API token.** It lets setup create the login, the tunnel and the address. It is used once and not stored.
+1. **Sign in with Cloudflare.** Your browser opens, and you click on Allow. Setup uses this access once, gives it back at the end and stores nothing.
+2. **An address for your notes.** Take a free one, such as `bear.yourname.workers.dev`, or one on your own domain at Cloudflare, such as `bear.example.com`.
+3. **Your email address.** Nobody else may sign in.
+4. **Days until you have to sign in again**, from 1 to 365. The default is 30.
+
+If Zero Trust, Cloudflare's login service, is not switched on yet, setup opens the page for it. Choose the Free plan there. Cloudflare asks for a payment card, but charges nothing.
+
+`bear-bridge check` tells you before the setup whether your Mac is ready. Look yourself whether Bear Pro and sync are on and Bear's app lock is off, because macOS protects Bear's settings.
 
 <details>
-<summary><strong>How to create the Cloudflare API token</strong></summary>
+<summary><strong>Let bear-bridge look at Bear's settings</strong></summary>
 
 <br>
 
-Setup opens [the right page](https://dash.cloudflare.com/profile/api-tokens) for you. Create a custom token there with exactly these permissions:
+You can also let it look: click "Look for me" in the app. In the Terminal, run `bear-bridge check --bear-settings`. Your Mac then wants your permission. Up to macOS 26 it asks whether the app may access data from other apps. macOS 27 blocks it first. Open System Settings, Privacy & Security, Files & Folders, and switch on both lines for Bear. In the Terminal, the permission goes to the Terminal app.
+
+This permission covers everything in Bear's folders. bear-bridge reads only these three settings and changes nothing there. Everything else works without it.
+
+</details>
+
+<details>
+<summary><strong>Use an API token instead of signing in</strong></summary>
+
+<br>
+
+Choose the second way when setup asks how to connect. It opens [the right page](https://dash.cloudflare.com/profile/api-tokens). Create a custom token there with exactly these permissions:
 
 | Scope | Permission | Access | What for |
 | --- | --- | --- | --- |
-| Account | Cloudflare Tunnel | Edit | the connection to your Mac |
+| Account | Workers Scripts | Edit | the front door and its free address |
+| Account | Connectivity Directory | Admin | the private line to your Mac |
+| Account | Cloudflare Tunnel | Edit | the tunnel that your Mac opens |
 | Account | Access: Apps and Policies | Edit | the login, and who may pass |
 | Account | Access: Organizations, Identity Providers, and Groups | Edit | the login with a code by email |
+| Account | Access: Service Tokens | Edit | the test at the end, and your bots |
+| Account | Account Settings | Read | find your account |
 | Zone | Zone | Read | find your domain |
-| Zone | DNS | Edit | the address |
-| Zone | Transform Rules | Edit | keep the address out of search engines |
+| Zone | DNS | Edit | an address on your domain |
+| Zone | Workers Routes | Edit | an address on your domain |
+| Zone | Transform Rules | Edit | keep that address out of search engines |
 
-Limit it to your account and your domain. Under "Token expiration", pick **7 days**. Do not set a start date: a token that starts in the future is rejected.
+Limit it to your account and your domain. Without a domain, leave out the four lines with "Zone". Under "Token expiration", pick **7 days**. Do not set a start date: a token that starts in the future is rejected.
 
 You can delete the token after the setup.
 
@@ -130,7 +165,7 @@ Open the note "Agent guide" in Bear. Write how to tag, where things go and what 
 
 ## Connect Claude, ChatGPT, Gemini or Grok to Bear
 
-Give your assistant your address, such as `https://bear.example.com/mcp`, as a custom connector or MCP server. Its maker's guide shows where. Choose OAuth if it asks. The first time, you get a code by email and enter it. After that, access renews itself until your sign-in period ends.
+Give your assistant your address, such as `https://bear.yourname.workers.dev/mcp`, as a custom connector or MCP server. Its maker's guide shows where. Choose OAuth if it asks. The first time, you get a code by email and enter it. After that, access renews itself until your sign-in period ends.
 
 | Assistant | Maker's guide | Tested and working |
 | --- | --- | :---: |
@@ -153,16 +188,16 @@ Give your assistant your address, such as `https://bear.example.com/mcp`, as a c
 
 ### Bots that run without you
 
-A bot that runs with nobody there to enter a code needs a token. Run `bear-bridge token add my-bot` on the Mac, and give the bot what it shows.
+A bot that runs with nobody there to enter a code needs a token. In the app, open Bots and click Add bot. Or run `bear-bridge token add my-bot` on the Mac. Give the bot what it shows.
 
 <details>
 <summary><strong>How tokens work</strong></summary>
 
 <br>
 
-`bear-bridge token add my-bot` shows an address and two HTTP headers, `CF-Access-Client-Id` and `CF-Access-Client-Secret`, that the bot has to send. The secret is shown once and is valid for a year. `bear-bridge token remove my-bot` shuts the bot out again.
+`bear-bridge token add my-bot` shows an address and two HTTP headers, `CF-Access-Client-Id` and `CF-Access-Client-Secret`, that the bot has to send. The secret is shown once and is valid for a year. `bear-bridge token remove my-bot` shuts the bot out again, and `bear-bridge token list` shows your bots and until when they may come in.
 
-Both commands ask for a Cloudflare API token with these permissions:
+To add or remove a bot, you sign in with Cloudflare again. If you use an API token instead, it needs these permissions:
 
 | Scope | Permission | Access |
 | --- | --- | --- |
@@ -198,7 +233,17 @@ Gemini needs this. Add `https://oauth-redirect.googleusercontent.com/r/*` and `h
 
 </details>
 
+## The app
+
+Your notes stay online when the app is closed: small programs in the background do the work, and they start with your Mac. You can move the app. Open it again to see whether everything works, to connect another assistant, or to add and remove bots.
+
+- **Update.** The app says when there is a newer version, and opens its page. Download it, replace the app in Applications and open it once. It then updates the programs in the background.
+- **You used Homebrew before.** Open the app and click "Use this app". Your address, answers, bots and the saved versions of notes stay. Both never run at the same time. Afterwards you can remove the old one with `brew uninstall bear-bridge`. If you click "Leave it alone", nothing changes.
+- **Remove it.** Click Remove in the app first. That takes everything away from your Mac and from Cloudflare. Then put the app in the Bin. If you only put it in the Bin, your notes stay online.
+
 ## Everyday commands
+
+The app needs none of these. They are for the Terminal.
 
 ```sh
 # Check everything and see what to fix
@@ -210,6 +255,7 @@ bear-bridge setup
 # Let a bot in, or shut it out
 bear-bridge token add my-bot
 bear-bridge token remove my-bot
+bear-bridge token list
 
 # Restart everything
 bear-bridge restart
@@ -217,9 +263,18 @@ bear-bridge restart
 # Update to the newest version
 brew update && brew upgrade bear-bridge
 bear-bridge restart
+
+# Take it away again
+bear-bridge remove
 ```
 
-`bear-bridge doctor --cloudflare` also compares the settings at Cloudflare. It needs an API token with the permissions of setup; Read is enough everywhere. `bear-bridge version` shows the version, and `bear-bridge help` lists all commands. With `--dir` and a full path before the command, bear-bridge uses another folder for its settings and history.
+`bear-bridge doctor --cloudflare` also compares the settings at Cloudflare. For that you sign in, or use an API token with the permissions of setup; Read is enough everywhere. `bear-bridge jobs` shows which version runs in the background, and `bear-bridge take-over` lets this one do it, for example after you used the app. `bear-bridge version` shows the version, and `bear-bridge help` lists all commands. With `--dir` and a full path before the command, bear-bridge uses another folder for its settings and history. Programs can run the commands too, such as `bear-bridge setup --json`: [docs/json.md](docs/json.md) explains how.
+
+### Update from version 0.2.1 or older
+
+After the update, everything works as before. Nothing changes at Cloudflare until you run `bear-bridge setup` again. Then your address moves behind the new front door, and the tunnel no longer has an address of its own.
+
+Your address, your answers, your bots, the connections of your assistants and the undo history stay. If the new way does not work in your network, setup goes back to the old one and says why.
 
 ### Undo a change
 
@@ -269,7 +324,7 @@ The others are written by `bear-bridge setup` and `bear-bridge token`. Use these
 | `guide_note_id` | The note "Agent guide" |
 | `listen`, `tunnel_metrics` | The two ports inside your Mac |
 | `team_domain`, `audience` | What bear-bridge checks a login against |
-| `cloudflare` | The ids of what setup created at Cloudflare |
+| `cloudflare` | The ids and names of what setup created at Cloudflare |
 
 An unknown key is an error, so that a typing mistake cannot switch off a protection.
 
@@ -281,6 +336,7 @@ No port of your Mac is open to the internet. Cloudflare asks for the login, and 
 
 Please read the risks before you start:
 
+- **The address is not a secret.** Anyone can find it, but without your login it only shows Cloudflare's sign-in. On your own domain it also tells search engines to stay away. Cloudflare's login page at a free address does not do that.
 - **Agents can read a lot.** What an agent reads goes to its provider. Hide what must not leave.
 - **Agents can be tricked.** Text in a note or on a web page can talk an agent into leaking or changing notes. Undo brings notes back, but it cannot undo a leak.
 - **Your mailbox is the key.** Who can read your email can sign in.
@@ -296,7 +352,7 @@ Please read the risks before you start:
 
 ### How do I connect ChatGPT to my Bear notes?
 
-Set up bear-bridge on a Mac that is always on. Then add your address, such as `https://bear.example.com/mcp`, as a custom MCP server in ChatGPT on the web. [OpenAI's guide](https://help.openai.com/en/articles/12584461) shows where. This is not tested with bear-bridge yet, and your ChatGPT plan has to allow custom servers.
+Set up bear-bridge on a Mac that is always on. Then add your address, such as `https://bear.yourname.workers.dev/mcp`, as a custom MCP server in ChatGPT on the web. [OpenAI's guide](https://help.openai.com/en/articles/12584461) shows where. This is not tested with bear-bridge yet, and your ChatGPT plan has to allow custom servers.
 
 ### Can Gemini read my Bear notes?
 
@@ -320,21 +376,29 @@ Not by itself: bear-bridge is not a notes app, and it does not work with Obsidia
 
 ### What does it cost?
 
-bear-bridge is free. You need Bear Pro, a domain and a Mac that stays on. Cloudflare's free plan is enough. Your assistant may need a paid plan.
+bear-bridge is free. You need Bear Pro and a Mac that stays on. Cloudflare's free plan is enough, and so is its free address. Your assistant may need a paid plan.
 
 ## Problems
 
 Run `bear-bridge doctor` first. It finds most problems and says what to do.
 
 <details>
-<summary><strong>Setup does not accept my Cloudflare token</strong></summary>
+<summary><strong>The sign-in with Cloudflare does not work</strong></summary>
 
 <br>
 
-- Under "Token expiration", pick **7 days**. Do not enter dates by hand: a token with a start date in the future is rejected until that day.
-- Check that all permissions are there, with the right access.
-- Check that the token covers your account and your domain.
-- Copy the whole token. It stays invisible when you paste it.
+- Sign in with an administrator of the Cloudflare account. Others may not create what setup needs.
+- The browser has to run on the same Mac, because it comes back to port 8976 there. If another program uses that port, close it.
+- If it still fails, choose the [API token](#3-set-it-up) instead. Under "Token expiration", pick **7 days** and enter no dates by hand. Check that all permissions are there, and copy the whole token. It stays invisible when you paste it.
+
+</details>
+
+<details>
+<summary><strong>The private line does not connect</strong></summary>
+
+<br>
+
+Your network has to allow outgoing UDP traffic to port 7844. Some companies and hotels block it. Then bear-bridge works only in another network. An address that was set up with version 0.2.1 or older goes back to its old way, which also works without it.
 
 </details>
 
@@ -352,7 +416,7 @@ bear-bridge uses the ports 8377 and 8378, inside your Mac only. If another progr
 
 <br>
 
-Wait two minutes, then run `bear-bridge doctor`. A new address can take a moment.
+Wait two minutes, then run `bear-bridge doctor`. A new address can take a moment, above all the first free address of an account.
 
 </details>
 
@@ -370,7 +434,7 @@ Cloudflare's free certificate covers `bear.example.com`, but not `notes.bear.exa
 
 <br>
 
-bear-bridge never changes DNS records or logins at Cloudflare that it did not create. Delete the old entry in the Cloudflare dashboard, or choose another address.
+bear-bridge never changes anything at Cloudflare that it did not create. Choose another word for the address, or delete the old entry in the Cloudflare dashboard.
 
 </details>
 
@@ -431,16 +495,24 @@ Delete the folder `~/Library/Application Support/bear-bridge/history` and run `b
 <br>
 
 ```sh
+bear-bridge remove
+brew uninstall bear-bridge
+```
+
+The first command asks what should go, and then removes the background jobs, the settings, and the address, the login and the bots at Cloudflare. It keeps the saved versions of your notes unless you choose otherwise. Your notes in Bear stay in any case.
+
+With the app: open it, click "Remove" at the top, then "Remove…". This also deletes the saved versions. Then put the app in the Bin.
+
+Is the program gone already? Then do it by hand:
+
+```sh
 for job in server tunnel bear; do
   launchctl bootout gui/$(id -u)/bear-bridge.$job
   rm ~/Library/LaunchAgents/bear-bridge.$job.plist
 done
-brew uninstall bear-bridge
 ```
 
-Then delete `~/Library/Application Support/bear-bridge`. That also deletes the undo history.
-
-In the Cloudflare dashboard, delete the DNS record first. Then delete the tunnel, the Access application and the service tokens whose names start with "bear-bridge", and the response header rule for your address.
+Delete `~/Library/Application Support/bear-bridge`. That also deletes the undo history. In the Cloudflare dashboard, delete the Worker and the DNS record of your address first. Then delete the VPC service, the tunnel, the Access application and the service tokens whose names start with "bear-bridge", and the response header rule for your address.
 
 </details>
 

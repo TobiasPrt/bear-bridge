@@ -1,3 +1,4 @@
 /bear-bridge
 /dist/
 .DS_Store
+/app/.build/

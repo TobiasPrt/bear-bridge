@@ -1,11 +1,12 @@
-// Package setup has the commands that the owner runs: setup, token and doctor.
+// Package setup has the commands that the owner runs, such as setup, doctor,
+// token and remove.
 package setup
 
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,29 +22,42 @@ import (
 
 // Env is everything outside the program, so that tests can replace it.
 type Env struct {
-	Dir     config.Dir
-	Version string
-	Guide   string // template of the guide note
+	Dir      config.Dir
+	Instance config.Instance
+	Version  string
+	Guide    string // template of the guide note
+	Worker   string // source of the front door
+	App      *Wire  // set when a program runs the command instead of a person
 
 	In         *bufio.Reader
 	UI         *ui.UI
 	ReadSecret func() (string, error) // without showing what is typed
 	OpenURL    func(string) error
 
-	API  string
-	HTTP *http.Client
+	API    string
+	Dash   string // where people sign in to Cloudflare
+	SignIn int    // port for the way back from there
+	HTTP   *http.Client
 
 	Run       func(ctx context.Context, name string, args ...string) ([]byte, error)
 	Look      func(name string) (string, error)
 	InUse     func(addr string) bool // whether a program listens there
 	Sleep     func(time.Duration)
+	Home      string // where Bear keeps its settings
 	AgentsDir string // ~/Library/LaunchAgents
 	UID       int
 	Bridge    string // path of this program that survives an update
+	Bundle    string // the folder with the programs, when they are in the app
+
+	endings  endings
+	signedIn bool // with the browser, not with an API token
+	// ReadSettings says that the owner wants Bear's settings to be read. macOS
+	// asks for a permission then.
+	ReadSettings bool
 }
 
 // NewEnv returns the real environment.
-func NewEnv(dir config.Dir, version, guide string) (*Env, error) {
+func NewEnv(instance config.Instance, dir config.Dir, version, guide, worker string) (*Env, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -53,25 +67,77 @@ func NewEnv(dir config.Dir, version, guide string) (*Env, error) {
 		return nil, err
 	}
 	e := &Env{
-		Dir: dir, Version: version, Guide: guide,
+		Dir: dir, Instance: instance, Version: version, Guide: guide, Worker: worker,
 		In: bufio.NewReader(os.Stdin), UI: ui.New(os.Stdout),
-		API:  cloudflare.DefaultAPI,
-		HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
+		API: cloudflare.DefaultAPI, Dash: cloudflare.DefaultDash, SignIn: cloudflare.SignInPort,
+		HTTP: instance.HTTP(30 * time.Second),
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
 		},
-		Look: exec.LookPath, InUse: inUse, Sleep: time.Sleep,
-		AgentsDir: filepath.Join(home, "Library", "LaunchAgents"), UID: os.Getuid(),
+		Look: func(name string) (string, error) { return look(self, name) }, InUse: inUse, Sleep: time.Sleep,
+		Home: home, AgentsDir: filepath.Join(home, "Library", "LaunchAgents"), UID: os.Getuid(),
 		Bridge: stablePath(self),
+	}
+	if real, err := filepath.EvalSymlinks(self); err == nil && strings.Contains(real, ".app/Contents/") {
+		e.Bundle = filepath.Dir(real)
+		e.Bridge = filepath.Join(dir.Programs(), filepath.Base(real))
+	}
+	if instance.Mac != "" {
+		e.Home = instance.Mac
+		run := e.Run
+		e.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if other := filepath.Join(instance.Mac, "bin", filepath.Base(name)); isProgram(other) {
+				name = other
+			}
+			return run(ctx, name, args...)
+		}
+	}
+	if instance.Cloudflare != "" {
+		e.Dash, e.SignIn = instance.Cloudflare, 0
+		if instance.Cloudflared != "" {
+			e.Look = func(string) (string, error) { return instance.Cloudflared, nil }
+		}
 	}
 	e.ReadSecret = func() (string, error) { return readSecret(e.In) }
 	e.OpenURL = func(u string) error { _, err := e.Run(context.Background(), "/usr/bin/open", u); return err }
 	return e, nil
 }
 
-func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+// read reads the config, also when there is none yet. A test never uses the real
+// Bear when it has a made-up Mac.
+func (e *Env) read() (config.Config, error) {
+	c, err := e.Dir.Read()
+	if c.BearCLI == "" && e.Instance.Mac != "" {
+		c.BearCLI = filepath.Join(e.Instance.Mac, "Bear.app", "Contents", "MacOS", "bearcli")
+	}
+	return c, err
+}
+
+// Talk makes the command talk to a program instead of a person.
+func (e *Env) Talk(w *Wire) { e.App, e.UI = w, ui.Plain(io.Discard) }
+
+// look finds a program that is next to this one, such as in the app, or one of
+// Homebrew. An app does not get the PATH of the terminal.
+func look(self, name string) (string, error) {
+	real, err := filepath.EvalSymlinks(self)
+	if err != nil {
+		real = self
+	}
+	for _, dir := range []string{filepath.Dir(real), "/opt/homebrew/bin", "/usr/local/bin"} {
+		path := filepath.Join(dir, name)
+		if isProgram(path) {
+			return path, nil
+		}
+	}
+	return exec.LookPath(name)
+}
+
+func isProgram(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+}
 
 // stablePath turns Homebrew's path of one version into the path that always
 // points to the installed version.
@@ -100,100 +166,6 @@ func short(path string) string {
 	return path
 }
 
-// ErrStopped means that the owner ended the dialog.
-var ErrStopped = errors.New("stopped; run the command again to go on")
-
-// waiting runs work and shows meanwhile that something is going on.
-func (e *Env) waiting(what string, work func() error) error {
-	defer e.UI.Wait(what)()
-	return work()
-}
-
-func (e *Env) ask(question, preset string) (string, error) {
-	e.UI.Ask(question, preset)
-	return e.answer(preset)
-}
-
-func (e *Env) answer(preset string) (string, error) {
-	line, err := e.In.ReadString('\n')
-	if err != nil && line == "" {
-		e.UI.EndLine()
-		return "", ErrStopped
-	}
-	if line = strings.TrimSpace(line); line == "" {
-		return preset, nil
-	}
-	return line, nil
-}
-
-// askUntil repeats the question until check accepts the answer.
-func (e *Env) askUntil(question, preset string, check func(string) error) (string, error) {
-	for {
-		answer, err := e.ask(question, preset)
-		if err != nil {
-			return "", err
-		}
-		err = check(answer)
-		if err == nil {
-			return answer, nil
-		}
-		e.UI.Invalid(err)
-	}
-}
-
-func (e *Env) pause(text string) error {
-	e.UI.Text("%s", text)
-	e.UI.Pause("Then press Enter")
-	_, err := e.answer("")
-	return err
-}
-
-func (e *Env) open(url string) {
-	e.UI.Text("Opening %s", url)
-	if err := e.OpenURL(url); err != nil {
-		e.UI.Warn("That did not work. Open the address yourself.")
-	}
-}
-
-// apiToken asks for the Cloudflare API token. It stays in memory only.
-func (e *Env) apiToken(name string, permissions []string) (*cloudflare.Client, error) {
-	e.UI.Gap()
-	e.UI.Text("This needs a Cloudflare API token. It is used now and not stored.")
-	e.UI.Gap()
-	e.UI.Number(1, "Create a custom token named %q on the page that opens.", name)
-	e.UI.Number(2, "Give it exactly these permissions:")
-	var rows [][]string
-	for _, p := range permissions {
-		rows = append(rows, strings.Split(p, " · "))
-	}
-	e.UI.Table(rows)
-	e.UI.Number(3, "Limit it to your account and your domain.")
-	e.UI.Number(4, "Under Token expiration, pick \"7 days\".")
-	e.UI.Gap()
-	e.open("https://dash.cloudflare.com/profile/api-tokens")
-	for {
-		e.UI.Ask("Paste the token (it stays invisible)", "")
-		token, err := e.ReadSecret()
-		e.UI.EndLine()
-		if err != nil {
-			return nil, ErrStopped
-		}
-		if token = strings.TrimSpace(token); token == "" || strings.ContainsAny(token, " \t\"'") {
-			e.UI.Invalid(errors.New("That is not a token."))
-			continue
-		}
-		return &cloudflare.Client{API: e.API, Token: token, HTTP: e.HTTP}, nil
-	}
-}
-
-// explain adds what to do to an error of the API.
-func explain(what string, err error) error {
-	if cloudflare.Forbidden(err) {
-		return fmt.Errorf("%s: %w\nThe token was not accepted for this. Check that it is copied completely, has all listed permissions, covers this account and domain, and that its start date is not in the future", what, err)
-	}
-	return fmt.Errorf("%s: %w", what, err)
-}
-
 func (e *Env) bear(c config.Config) bear.Client {
 	return bear.Client{Path: c.CLI(), Scope: bear.Scope{Exclude: c.Excluded(), Only: c.OnlyTags}}
 }
@@ -203,16 +175,34 @@ func bearRunning(ctx context.Context, e *Env) bool {
 	return err == nil
 }
 
+// StartBear is the command that keeps Bear running.
+func (e *Env) StartBear(ctx context.Context) error {
+	c, err := e.Dir.Load()
+	if err != nil {
+		return err
+	}
+	if e.App == nil { // the background job, every 30 seconds
+		return e.KeepBear(ctx, c)
+	}
+	e.start("keep-bear", "", nil)
+	if err := e.KeepBear(ctx, c); err != nil {
+		return err
+	}
+	e.finish(nil)
+	return nil
+}
+
 // KeepBear starts Bear in the background when it is not running: hidden (-j)
 // and without bringing it to the front (-g).
 func (e *Env) KeepBear(ctx context.Context, c config.Config) error {
 	if bearRunning(ctx, e) {
 		return nil
 	}
-	app := c.CLI()
-	if before, _, ok := strings.Cut(app, ".app/"); ok {
-		app = before + ".app"
+	before, _, ok := strings.Cut(c.CLI(), ".app/")
+	if !ok {
+		return nil // not the one in the app, so there is nothing to start
 	}
+	app := before + ".app"
 	if out, err := e.Run(ctx, "/usr/bin/open", "-g", "-j", "-a", app); err != nil {
 		return fmt.Errorf("Bear could not be started: %w: %s", err, strings.TrimSpace(string(out)))
 	}

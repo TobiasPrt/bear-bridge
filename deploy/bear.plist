@@ -5,7 +5,11 @@
      while Bear is open. -->
 <dict>
 	<key>Label</key>
-	<string>bear-bridge.bear</string>
+	<string>{{.Label}}</string>
+{{- if .App}}
+	<key>AssociatedBundleIdentifiers</key>
+	<string>{{.App}}</string>
+{{- end}}
 	<key>ProgramArguments</key>
 	<array>
 		<string>{{.Bridge}}</string>
@@ -13,6 +17,13 @@
 		<string>{{.Dir}}</string>
 		<string>keep-bear</string>
 	</array>
+{{- if .Variables}}
+	<key>EnvironmentVariables</key>
+	<dict>{{range $name, $value := .Variables}}
+		<key>{{$name}}</key>
+		<string>{{$value}}</string>{{end}}
+	</dict>
+{{- end}}
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StartInterval</key>
