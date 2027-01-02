@@ -73,6 +73,10 @@ func (e *Env) Remove(ctx context.Context) error {
 			},
 			func() error { return cf.EndTest(ctx, id.AccountID, id.AppID, c.Host) },
 			func() error { return cf.RemoveApp(ctx, id.AccountID, c.Host, id.AppID) },
+			func() error {
+				_ = cf.RemoveLoginDesign(ctx, id.AccountID) // only the look of a page
+				return nil
+			},
 		}
 		cloud = func() error {
 			for _, part := range parts {

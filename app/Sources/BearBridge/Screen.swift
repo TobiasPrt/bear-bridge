@@ -94,6 +94,7 @@ struct Tabs: View {
 struct Board<Inside: View, Left: View, Right: View>: View {
     var title: String
     var lead = ""
+    var mayClose = false // says that the app is not needed any more
     var art: Art? // beside the text, in the middle of what is left
     var width: CGFloat = 444 // of the text, when there is a drawing beside it
     var trees: CGFloat? // below it
@@ -111,6 +112,10 @@ struct Board<Inside: View, Left: View, Right: View>: View {
                     Text(title).font(.system(size: 28, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: 752, alignment: .leading)
                     if !lead.isEmpty { Text(lead).font(.system(size: 17)).foregroundStyle(Color(hex: 0x524C4A)).padding(.top, 8).fixedSize(horizontal: false, vertical: true) }
+                    if mayClose {
+                        Text("You can close this app. Bear Bridge keeps working while this Mac is on and awake.")
+                            .font(.small).foregroundStyle(Color.soft).fixedSize().padding(.top, 4)
+                    }
                     inside.padding(.top, tabs ? 18 : 24)
                 }
                 .frame(width: art == nil ? 752 : width, alignment: .leading)

@@ -43,6 +43,7 @@ type API struct {
 	writes []string
 
 	ZeroTrust bool                  // is Access switched on?
+	Org       object                // its settings
 	Fail      map[string]int        // "METHOD path-suffix" -> status
 	Refuse    func(call string) int // a status other than 0 is the answer to the call
 
@@ -84,7 +85,8 @@ type Script struct {
 // Start starts a fake with Zero Trust switched on. The caller closes it.
 func Start() *API {
 	a := &API{
-		ZeroTrust: true, Fail: map[string]int{}, Policies: map[string][]object{}, Configs: map[string]object{},
+		ZeroTrust: true, Org: object{"auth_domain": Team, "name": "example", "session_duration": "24h", "login_design": object{}, "created_at": "2027-01-01T10:00:00Z"},
+		Fail: map[string]int{}, Policies: map[string][]object{}, Configs: map[string]object{},
 		Accounts: []object{{"id": AccountID, "name": "Example account"}},
 		Zones:    []object{{"id": ZoneID, "name": ZoneName, "status": "active", "account": object{"id": AccountID}}},
 		Sub:      Subdomain, Taken: map[string]bool{"taken": true}, Scripts: map[string]*Script{},
@@ -342,7 +344,14 @@ func (a *API) account(method string, p []string, body object) (int, any, string)
 		if !a.ZeroTrust {
 			return 404, nil, "access.api.error.not_enabled: access is not enabled"
 		}
-		return 200, object{"auth_domain": Team, "name": "example"}, ""
+		if method == http.MethodPut { // what is missing in it is gone
+			if body["auth_domain"] != Team {
+				return 400, nil, "access.api.error.invalid_request"
+			}
+			body["created_at"] = a.Org["created_at"]
+			a.Org = body
+		}
+		return 200, a.Org, ""
 	case strings.HasPrefix(path, "access/") && !a.ZeroTrust:
 		return 403, nil, "access.api.error.not_enabled"
 	case path == "access/identity_providers":

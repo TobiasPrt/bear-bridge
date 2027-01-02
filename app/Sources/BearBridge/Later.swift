@@ -43,7 +43,7 @@ extension Model {
         })
         rows.append(part("login", "Login") { event in
             event.id == "update"
-                ? Row(id: "login", mark: .bad, title: "Login needs an update", button: "Log in with Cloudflare", cloudflare: true) { self.startSetup(automatic: true) }
+                ? Row(id: "login", mark: .bad, title: Self.loginUpdate, button: "Log in with Cloudflare", cloudflare: true) { self.startSetup(automatic: true) }
                 : self.repair("login", "The login does not answer")
         })
         rows.append(part("backups", "Note backups") { event in
@@ -102,11 +102,16 @@ extension Model {
         return Row(id: id, mark: .good, title: title)
     }
 
+    private static let loginUpdate = "Login needs an update"
+
+    /// An update that waits is not broken: until then, everything works as before.
+    var nothingBroken: Bool { !statusRows.contains { $0.mark == .bad && $0.title != Self.loginUpdate } }
+
     var statusTitle: String {
         if status.isEmpty { return "Checking…" }
         let bad = statusRows.filter { $0.mark == .bad }
         if bad.isEmpty { return "Everything works" }
-        if bad.count == 1, bad[0].title == "Login needs an update" { return "One update needed" }
+        if bad.count == 1, bad[0].title == Self.loginUpdate { return "One update needed" }
         return Self.title(problems: bad.count)
     }
 
@@ -230,7 +235,7 @@ extension Model {
     }
 
     var removalRows: [Row] {
-        [("jobs", "Stop on this Mac"), ("cloudflare", "Address, login and bots"), ("files", "Settings"), ("history", "Note backups")].map { id, title in
+        [("jobs", "Stop on this Mac"), ("cloudflare", "Address, login and bots"), ("files", "Settings")].map { id, title in
             let marks: [String: Mark] = ["running": .run, "done": .good, "failed": .bad]
             return Row(id: id, mark: marks[removal[id]?["state"] ?? ""] ?? .wait, title: title)
         }

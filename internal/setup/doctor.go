@@ -184,7 +184,7 @@ func (e *Env) doctorBear(ctx context.Context, r *report, c config.Config) {
 	} else if err != nil {
 		err = errors.New("hidden, locked or gone")
 	}
-	r.result("guide", "The Agent guide", err, "restore the note in Bear and remove a tag that hides it, or run bear-bridge setup for a new one")
+	r.result("guide", "The Agent guide", err, "restore the note in Bear and remove a tag that hides it, or run bear-bridge setup, which uses another note with this title or makes a new one")
 	if err == nil && len(n.Content) > 2000 {
 		e.warn("guide", "The Agent guide is long. Some agents read only the first 2,000 characters.")
 	}

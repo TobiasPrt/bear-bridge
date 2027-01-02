@@ -49,6 +49,7 @@ struct GuideScreen: View {
         } left: {
             Back { model.page = model.pageBefore }
         } right: {
+            Button("Done") { model.show(.status) }.buttonStyle(Push())
             Next(title: open.0, action: open.1)
         }
     }
@@ -93,6 +94,7 @@ struct OthersScreen: View {
             Back { model.page = model.pageBefore }
         } right: {
             Button("Is one missing?") { Opener.open("https://github.com/TobiasPrt/bear-bridge/issues/new/choose") }.buttonStyle(Link1())
+            Next(title: "Done") { model.show(.status) }
         }
     }
 
@@ -171,8 +173,10 @@ struct StatusScreen: View {
         let problem = model.statusProblem
         let rows = model.statusRows
         // The bear stands beside the list as long as the list leaves room.
-        let bear = problem != nil && !rows.contains { $0.cloudflare } && rows.filter { $0.mark == .bad }.count < 3 && model.release == nil
-        Board(title: model.statusTitle, art: bear ? .broken : nil, trees: bear ? nil : 97, tabs: true) {
+        let bad = rows.filter { $0.mark == .bad }.count
+        let bear = problem != nil && !rows.contains { $0.cloudflare } && bad < 3 && model.release == nil
+        let full = bad + (model.release == nil ? 0 : 1) > 1 // no room for trees either
+        Board(title: model.statusTitle, mayClose: model.nothingBroken, art: bear ? .broken : nil, trees: bear || full ? nil : 97, tabs: true) {
             Rows(rows: rows, tight: true)
         } left: {
             if problem != nil {
@@ -289,7 +293,6 @@ struct RemoveSure: View {
 
     var body: some View {
         Board(title: "Remove everything?", lead: "This cannot be undone.", trees: 292, tabs: true) {
-            Text("Your note backups are deleted too.").note()
         } left: {
             Button("Keep it") { model.show(.status) }.buttonStyle(Push()).keyboardShortcut(.cancelAction)
         } right: {

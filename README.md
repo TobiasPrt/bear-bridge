@@ -115,6 +115,8 @@ It goes through four things:
 
 If Zero Trust, Cloudflare's login service, is not switched on yet, setup opens the page for it. Choose the Free plan there. Cloudflare asks for a payment card, but charges nothing.
 
+Setup also gives Cloudflare's login page the look of bear-bridge. All applications in your account share this page, so setup leaves it alone if you designed it yourself.
+
 `bear-bridge check` tells you before the setup whether your Mac is ready. Look yourself whether Bear Pro and iCloud sync are on, because macOS protects Bear's settings. You do not have to look for the app lock: while it is on, Bear lets nobody read your notes, so bear-bridge notices it.
 
 <details>
@@ -141,7 +143,7 @@ Choose the second way when setup asks how to connect. It opens [the right page](
 | Account | Connectivity Directory | Admin | the private line to your Mac |
 | Account | Cloudflare Tunnel | Edit | the tunnel that your Mac opens |
 | Account | Access: Apps and Policies | Edit | the login, and who may pass |
-| Account | Access: Organizations, Identity Providers, and Groups | Edit | the login with a code by email |
+| Account | Access: Organizations, Identity Providers, and Groups | Edit | the login with a code by email, and the look of its page |
 | Account | Access: Service Tokens | Edit | the test at the end, and your bots |
 | Account | Account Settings | Read | find your account |
 | Zone | Zone | Read | find your domain |
@@ -161,7 +163,7 @@ Setup ends with your address. Give it to your agents as shown in the next sectio
 
 ### 5. Write your rules
 
-Open the note "Agent guide" in Bear. Write how to tag, where things go and what to leave alone. Keep it below 2,000 characters, because some agents cut off the rest.
+Open the note "Agent guide" in Bear. Setup makes it, or uses the oldest one if you already have a note with this title. Write how to tag, where things go and what to leave alone. Keep it below 2,000 characters, because some agents cut off the rest.
 
 ## Connect Claude, ChatGPT, Gemini or Grok to Bear
 
@@ -524,4 +526,4 @@ Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING
 
 [MIT](LICENSE)
 
-bear-bridge is unofficial. It is not affiliated with Bear or Shiny Frog, nor with Anthropic, OpenAI, Google, xAI, Cloudflare or the other companies named here. Their names belong to them. Use it at your own risk.
+Made by [Tobias](https://tobiaspoertner.com). The names of Bear and of the other apps and companies here belong to their owners. Use it at your own risk.

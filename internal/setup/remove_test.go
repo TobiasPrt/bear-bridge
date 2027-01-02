@@ -13,7 +13,7 @@ import (
 
 // leftAlone is what removal must not touch.
 func (f *fixture) leftAlone() (s string) {
-	f.api.Edit(func() { s = mustJSON([]any{f.api.IDPs, f.api.Sub}) })
+	f.api.Edit(func() { s = mustJSON([]any{f.api.IDPs, f.api.Sub, f.api.Org["name"]}) })
 	return s
 }
 

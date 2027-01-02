@@ -200,10 +200,16 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(model.statusTitle, "Everything works")
         model.status["line"] = event("line", "failed", ["error": "not connected"])
         XCTAssertEqual(model.statusTitle, "One thing to fix")
+        XCTAssertFalse(model.nothingBroken)
         XCTAssertEqual(model.statusProblem?.error, "not connected")
         model.status["line"] = event("line", "done")
         model.status["update"] = event("update", "warning")
         XCTAssertEqual(model.statusTitle, "One update needed")
+        XCTAssertTrue(model.nothingBroken)
+        model.release = Release(version: "9.0.0", page: "")
+        XCTAssertTrue(model.nothingBroken)
+        model.status["awake"] = event("awake", "warning")
+        XCTAssertFalse(model.nothingBroken)
     }
 
     func testTheAddressOnTheScreen() {

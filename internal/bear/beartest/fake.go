@@ -33,6 +33,7 @@ type Note struct {
 	Pins     []string `json:"pins"`
 	Locked   bool     `json:"locked"`
 	Vague    bool     `json:"vague"` // answers do not say whether it is locked
+	Created  string   `json:"created"`
 }
 
 type db struct {
@@ -657,6 +658,9 @@ func meta(n *Note) map[string]any {
 	m := map[string]any{"id": n.ID, "title": title(n), "location": n.Location, "locked": n.Locked, "pins": pins,
 		"tags": tagsOf(n.Content), "attachments": attachments(n.Content), "length": len(n.Content),
 		"created": "2027-01-01T10:00:00Z", "modified": "2027-01-01T10:00:00Z", "todos": 0, "done": 0}
+	if n.Created != "" {
+		m["created"] = n.Created
+	}
 	if n.Vague {
 		delete(m, "locked")
 	}
