@@ -35,6 +35,10 @@ add)
 	# Otherwise macOS would ask in a window whether codesign may use the key.
 	security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$KEYCHAIN" > /dev/null 2>&1 ||
 		stop "The file in APP_CERTIFICATE has no private key."
+	# codesign finds the certificate and its chain only in the keychains on this
+	# list. Deleting the keychain takes it off again. xargs reads the quotes.
+	list=$(security list-keychains -d user)
+	printf '%s\n"%s"\n' "$list" "$KEYCHAIN" | xargs security list-keychains -d user -s
 
 	security find-identity -p codesigning "$KEYCHAIN" | grep -q '"Developer ID Application: ' ||
 		stop "The certificate in APP_CERTIFICATE is not a \"Developer ID Application\" certificate with its private key."
