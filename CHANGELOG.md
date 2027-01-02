@@ -2,7 +2,7 @@
 
 All notable changes to bear-bridge. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0] - 2027-01-02
 
 ### Added
 
@@ -89,6 +89,7 @@ The first release.
 - A reviewed list of allowed tools. Deleting attachments and changing tags across notes are off.
 - `setup`, `doctor`, `token add`, `token remove` and `restart`, and a Homebrew formula.
 
+[1.0.0]: https://github.com/TobiasPrt/bear-bridge/compare/v0.2.1...v1.0.0
 [0.2.1]: https://github.com/TobiasPrt/bear-bridge/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/TobiasPrt/bear-bridge/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/TobiasPrt/bear-bridge/compare/v0.1.1...v0.1.2

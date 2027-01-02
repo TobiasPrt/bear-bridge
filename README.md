@@ -83,7 +83,7 @@ The app and `bear-bridge check` help you with this list.
 1. Open the file and drag Bear Bridge into Applications.
 2. Open Bear Bridge. It leads you through the setup, step by step.
 
-It needs macOS 15 or newer and brings everything with it. The app comes with version 1.0.0, so before that the link does not work. From then on it is signed, and Apple has checked it for malware, so your Mac opens it without a warning. If your Mac does warn you, do not open it, and [tell us](https://github.com/TobiasPrt/bear-bridge/issues/new/choose). [More about the app](#the-app)
+It needs macOS 15 or newer and brings everything with it. It is signed, and Apple has checked it for malware, so your Mac opens it without a warning. If your Mac does warn you, do not open it, and [tell us](https://github.com/TobiasPrt/bear-bridge/issues/new/choose). [More about the app](#the-app)
 
 #### Or with the Terminal
 
