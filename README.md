@@ -118,11 +118,11 @@ If Zero Trust, Cloudflare's login service, is not switched on yet, setup opens t
 `bear-bridge check` tells you before the setup whether your Mac is ready. Look yourself whether Bear Pro and sync are on and Bear's app lock is off, because macOS protects Bear's settings.
 
 <details>
-<summary><strong>Let bear-bridge look at Bear's settings</strong></summary>
+<summary><strong>Let bear-bridge look at Bear's settings, in the Terminal</strong></summary>
 
 <br>
 
-You can also let it look: click "Look for me" in the app. In the Terminal, run `bear-bridge check --bear-settings`. Your Mac then wants your permission. Up to macOS 26 it asks whether the app may access data from other apps. macOS 27 blocks it first. Open System Settings, Privacy & Security, Files & Folders, and switch on both lines for Bear. In the Terminal, the permission goes to the Terminal app.
+The app never looks there. It tells you where to find the three settings. In the Terminal, you can let bear-bridge look: run `bear-bridge check --bear-settings`. Your Mac then wants your permission for the Terminal app. Up to macOS 26 it asks whether Terminal may access data from other apps. macOS 27 blocks it first. Open System Settings, Privacy & Security, Files & Folders, and switch on both lines for Bear under Terminal.
 
 This permission covers everything in Bear's folders. bear-bridge reads only these three settings and changes nothing there. Everything else works without it.
 

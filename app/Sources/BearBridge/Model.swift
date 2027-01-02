@@ -68,7 +68,6 @@ final class Model {
     // Bear
     var checks: [String: Event] = [:]
     var checking = false
-    var mayAsk = false // macOS may show its question now
 
     // Setup
     var setup = SetupState()
@@ -175,36 +174,19 @@ final class Model {
 
     // MARK: Is this Mac ready?
 
-    /// Bear's settings are read only after the person has read what the Mac will
-    /// say about it, and has clicked. To take this out of the app: remove this
-    /// part, what uses it in CheckScreen, and NSAppDataUsageDescription.
-    private static let looksKey = "looksIntoBear" + (ProcessInfo.processInfo.environment["BEAR_BRIDGE_TEST"] ?? "")
-
-    var looksIntoBear = UserDefaults.standard.bool(forKey: Model.looksKey) {
-        didSet { UserDefaults.standard.set(looksIntoBear, forKey: Self.looksKey) }
-    }
-
-    var looks: [String] { looksIntoBear ? ["--bear-settings"] : [] }
-
     func checkMac() {
         page = .check
         checking = true
-        mayAsk = false
         checks = [:]
-        poll?.cancel()
-        run(looks + ["check"]) { event in
+        run(["check"]) { event in
             if event.kind == "check" { self.checks[event.id] = event }
         } onEnd: { _ in
             self.checking = false
-            self.mayAsk = false
-        }
-        poll = Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            if !Task.isCancelled, Self.macAsks, self.checks["bear_lock"]?["state"] == "running" { self.mayAsk = true }
         }
     }
 
-    /// The five things, in the order of the screen.
+    /// The five things, in the order of the screen. macOS protects Bear's
+    /// settings, so the person looks at three of them.
     var macRows: [Row] {
         let installed = row("installed", "bear_installed", good: "Bear is installed", bad: "Bear is missing", unknown: "Is Bear installed?", button: "Open App Store", action: Opener.appStore)
         var locked = row("locked", "bear_lock", good: "Bear is not locked", bad: "Bear is locked", unknown: "Is Bear locked?", button: "Open Bear settings", action: Opener.bear)
@@ -224,9 +206,6 @@ final class Model {
     }
 
     private func state(_ id: String) -> String { checks[id]?["state"] ?? "" }
-
-    /// The app could look, but has not been asked to.
-    var mayLook: Bool { !checking && checks.values.contains { $0["reason"] == "not_asked" } }
 
     private func row(_ id: String, _ check: String, good: String, bad: String, unknown: String, button: String, action: @escaping @MainActor () -> Void) -> Row {
         let hints = [
@@ -249,9 +228,6 @@ final class Model {
         }
     }
 
-    /// macOS did not let the app look.
-    var refused: Bool { checks.values.contains { $0["reason"] == "refused" } }
-
     /// A Mac that may sleep works, and nobody is kept out because of something
     /// that the app cannot find out.
     var macReady: Bool {
@@ -260,15 +236,10 @@ final class Model {
 
     static func title(problems: Int) -> String { problems == 1 ? "One thing to fix" : "\(problems) things to fix" }
 
-    /// Up to macOS 26 the Mac asks whether the app may look into Bear. From 27 on
-    /// it refuses, sends a notification, and has a switch in System Settings.
-    static let macAsks = ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27
-
-    /// The owner comes back from Bear or System Settings. Where the Mac asks, a
-    /// question that was just answered with no must not come again.
+    /// The owner comes back from Bear or System Settings.
     func cameBack() {
         switch page {
-        case .check where !checking && !(refused && Self.macAsks) && macRows.contains { $0.mark != .good }:
+        case .check where !checking && macRows.contains { $0.mark != .good }:
             checkMac()
         case .tab(.status) where !statusRuns && Date().timeIntervalSince(statusChecked ?? .distantPast) > 20:
             checkStatus()

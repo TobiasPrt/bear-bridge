@@ -19,7 +19,7 @@ extension Model {
     func checkStatus() {
         statusRuns = true
         var fresh: [String: Event] = [:]
-        run(looks + ["doctor"]) { event in
+        run(["doctor"]) { event in
             guard event.kind == "check", event["state"] != "running" else { return }
             // Several checks can have the same id, and the worst one counts.
             if let before = fresh[event.id], before["state"] != "done" { return }
@@ -225,7 +225,6 @@ extension Model {
             if case .failed(let code, let text) = outcome {
                 return self.fail("Not everything is removed", Problem(place: "Remove", step: "Remove", error: text, code: code)) { self.removeAll() }
             }
-            self.looksIntoBear = false
             self.page = .removed
         }
     }

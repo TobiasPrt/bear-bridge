@@ -119,20 +119,15 @@ final class ModelTests: XCTestCase {
             XCTAssertEqual(model.macRows.filter { $0.mark == .unknown }.count, 1, id)
             XCTAssertTrue(model.macReady, id) // it does not keep anybody out
         }
-        let model = ready()
-        model.checks["bear_lock"] = event("bear_lock", "unknown", ["reason": "refused"])
-        XCTAssertTrue(model.refused)
     }
 
-    func testBearSettingsAreReadOnlyWhenWanted() {
+    func testThePersonLooksAtBearsSettings() {
         let model = ready()
-        XCTAssertFalse(model.mayLook)
         for id in ["bear_lock", "bear_pro", "icloud"] { model.checks[id] = event(id, "unknown", ["reason": "not_asked"]) }
-        XCTAssertTrue(model.mayLook)
-        XCTAssertFalse(model.refused)
+        let rows = model.macRows.filter { $0.mark == .unknown }
+        XCTAssertEqual(rows.map(\.id), ["locked", "pro", "sync"])
+        XCTAssertTrue(rows.allSatisfy { $0.detail.hasPrefix("In Bear: ") && $0.button == "Open Bear" })
         XCTAssertTrue(model.macReady)
-        XCTAssertFalse(model.looksIntoBear)
-        XCTAssertEqual(model.looks, [])
     }
 
     func testWhatStopsTheSetup() {
