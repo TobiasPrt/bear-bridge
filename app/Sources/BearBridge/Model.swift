@@ -64,6 +64,7 @@ final class Model {
     var problem: Problem?
     var problemTitle = ""
     var tryAgain: @MainActor () -> Void = {}
+    var backFromProblem: (@MainActor () -> Void)? // to the step before, when there is one
 
     // Bear
     var checks: [String: Event] = [:]
@@ -146,6 +147,7 @@ final class Model {
                 self.show(.status)
             case .failed(let code, let text):
                 self.fail("The update did not work", Problem(place: "Update", step: "Background jobs", error: text, code: code)) { self.takeOver() }
+                if self.ownedBy != "app" { self.backFromProblem = { self.page = .takeOver } }
             }
         }
     }
@@ -160,16 +162,20 @@ final class Model {
         }
     }
 
-    func fail(_ title: String, _ problem: Problem, again: @escaping @MainActor () -> Void) {
+    func fail(_ title: String, _ problem: Problem, back: (@MainActor () -> Void)? = nil, again: @escaping @MainActor () -> Void) {
         problemTitle = title
         self.problem = problem
+        backFromProblem = back
         tryAgain = again
         page = .failed
     }
 
-    func report() {
-        guard let problem else { return }
+    func report(_ problem: Problem) {
         Opener.open(problem.address(version: Self.version, secrets: Array(secrets)))
+    }
+
+    func email(_ problem: Problem) {
+        Opener.open(problem.mail(version: Self.version, secrets: Array(secrets)))
     }
 
     // MARK: Is this Mac ready?

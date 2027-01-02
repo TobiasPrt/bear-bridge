@@ -671,8 +671,9 @@ func TestLoginDesign(t *testing.T) {
 			_, before, rest := state()
 
 			f.setup(onOwnDomain...)
-			if strings.Contains(f.out.String(), "login page") {
-				t.Errorf("setup talks about it:\n%s", f.out)
+			// Only a refusal is worth a word.
+			if warned := strings.Contains(f.out.String(), "login page keeps its plain look"); warned != tt.refuse {
+				t.Errorf("a warning about the login page: %v\n%s", warned, f.out)
 			}
 			logo, design, others := state()
 			if (logo == cloudflare.LoginLogo) != tt.ours || !tt.ours && design != before || others != rest {

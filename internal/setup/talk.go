@@ -207,6 +207,9 @@ var ErrStopped = errors.New("stopped; run the command again to go on")
 var (
 	errBack  = errors.New("back to the question before")
 	errAgain = errors.New("look again what there is to choose")
+	// errUnsure says that an answer can be used, but that nobody could confirm
+	// it. A program must not call it available.
+	errUnsure = errors.New("not checked")
 )
 
 type option struct {
@@ -290,7 +293,7 @@ func (e *Env) ask(ctx context.Context, q question) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err = check(answer); err == nil {
+		if err = check(answer); err == nil || errors.Is(err, errUnsure) {
 			return answer, nil
 		}
 		if !invalid(err) {
@@ -369,7 +372,9 @@ func (w *Wire) ask(ctx context.Context, q question, check func(string) error) (s
 		}
 		if value, ok := text(m.Check); ok {
 			checked := object{"id": q.ID, "value": value, "ok": true}
-			if err := check(value); err != nil {
+			if err := check(value); errors.Is(err, errUnsure) {
+				checked["unsure"] = true
+			} else if err != nil {
 				if !invalid(err) {
 					return "", err
 				}
@@ -387,7 +392,7 @@ func (w *Wire) ask(ctx context.Context, q question, check func(string) error) (s
 			answer = q.Preset
 		}
 		err := check(answer)
-		if err == nil {
+		if err == nil || errors.Is(err, errUnsure) {
 			return answer, nil
 		}
 		if !invalid(err) {

@@ -21,7 +21,7 @@ Every event has the field `event`.
 | `check` | `id`, `state`, `text` | The state of one thing. The same `id` comes again when the state changes. |
 | `open` | `id`, `url` | Open this page in the browser. The command does not do it. |
 | `question` | `id`, `kind`, `text`, `preset` | The command waits for an answer. |
-| `checked` | `id`, `value`, `ok`, `error` | The reply to a `check` message. |
+| `checked` | `id`, `value`, `ok`, `error`, `unsure` | The reply to a `check` message. `unsure` means that the value can be used, but nobody could confirm it: do not call it available. |
 | `end` | `ok`, `result` or `error` | The last event. When `ok` is false, the exit status is 1. |
 
 States of a check: `running`, `done`, `warning` (works, but look at it), `failed`, and `unknown` (bear-bridge cannot find out, so ask the person). A failed one can have `error` and `fix`, which says what to do, and `do`, the command that repairs it: `setup` or `restart`. An `unknown` one has `reason`: `not_asked` (bear-bridge has not looked), `refused` (macOS did not let it look) or `missing` (there is no answer), and `fix`, which says where the person can look.
@@ -57,7 +57,7 @@ Kinds of questions:
 | `secret` | A text that must not be shown or saved |
 | `choice` | The `value` of one of the `options`. Each has `value` and `text`. |
 | `continue` | Nothing. Send the `id` when the person is ready: `{"id":"…"}` |
-| `address` | The whole address, such as `bear.yourname.workers.dev`. `subdomain` is the account's name for free addresses; when it is empty, the person picks it, and it becomes part of the address. `domains` are the person's own domains. |
+| `address` | The whole address, such as `bear.yourname.workers.dev`. `subdomain` is the account's name for free addresses; when it is empty, the person picks it, and it becomes part of the address. `domains` are the person's own domains. While `subdomain` is empty, `suggestion` is a made-up name that was free, for the field of a new one. When a name turned out to be taken while it was created, `taken` is that name, `error` says so, and `suggestion` is another one. |
 
 ## Questions of setup
 
@@ -85,7 +85,7 @@ They come in this order. Those marked with * come only when they are needed.
 | Command | Ids |
 | --- | --- |
 | `check` | `bear_installed`, `bear_readable`, `bear_lock`, `bear_pro`, `icloud`, `awake`, `cloudflared` |
-| `setup` | `bear_installed`, `bear_readable`, `bear_lock`, `bear_pro`, `icloud`, `awake`, `cloudflared`, `sign_in`, `account`, `zero_trust`, `address`, `line`, `login`, `guide`, `start`, `door`, `local`, `line_test`, `public`, `way`; sometimes `ports`, `history`, `policy`, `bot`, `old_way` |
+| `setup` | `bear_installed`, `bear_readable`, `bear_lock`, `bear_pro`, `icloud`, `awake`, `cloudflared`, `sign_in`, `account`, `zero_trust`, `address`, `line`, `login`, `guide`, `start`, `door`, `local`, `line_test`, `public`, `way`; sometimes `ports`, `history`, `policy`, `bot`, `login_design`, `old_way` |
 | `doctor` | `settings`, `secrets`, `history`, `old_history`, `job_bear`, `job_server`, `job_tunnel`, `local`, `awake`, `bear_installed`, `bear_running`, `bear_lock`, `bear_pro`, `icloud`, `bear_readable`, `bear_new`, `guide`, `line`, `keys`, `login`, `update`, `bot` |
 | `doctor --cloudflare` | also `sign_in`, `cf_pin`, `cf_login`, `cf_owner`, `cf_bot`, `cf_line`, `cf_noindex`, `cf_door`, `cf_address` |
 | `token add`, `token remove` | `sign_in`, `account`, `token`, `bridge` |

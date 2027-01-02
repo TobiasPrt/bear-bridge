@@ -75,6 +75,9 @@ func main() {
 	default:
 		u := ui.New(os.Stderr)
 		u.Error(err)
+		if !errors.Is(err, errUsage) {
+			u.Text(setup.Help)
+		}
 		u.End()
 		os.Exit(1)
 	}

@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -255,6 +257,60 @@ func TestProgramLooksAgain(t *testing.T) {
 	if want := []string{`[]`, `["example.com"]`}; !slices.Equal(offered, want) {
 		t.Errorf("domains: %v, want %v", offered, want)
 	}
+}
+
+// In an account without a name for free addresses, the app gets one to start
+// with, and hears at once whether the name on its screen is free.
+func TestProgramName(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.api.Edit(func() {
+		f.api.Sub, f.api.Zones = "", nil
+		f.api.Taken["somebody"], f.api.Taken["race"] = true, true
+		f.api.Fail["GET /workers/subdomains/race"] = http.StatusInternalServerError
+		f.api.Fail["GET /workers/subdomains/unknown"] = http.StatusForbidden // any other answer
+	})
+	check := func(host string) object { return object{"id": "address", "check": host} }
+	clicks := f.clicks(map[string][]any{
+		"address":       {check("bear.somebody.workers.dev"), object{"id": "address", "answer": "bear.race.workers.dev"}},
+		"after address": {check("bear.unknown.workers.dev"), check("bear.race.workers.dev"), check("bear.free-name.workers.dev"), object{"id": "address", "answer": "bear.race.workers.dev"}},
+	})
+	var asked []object
+	var checked []string
+	events := f.program("setup-name", func() error { return f.env.Setup(t.Context()) }, func(e object) []any {
+		switch {
+		case e["event"] == "question" && e["id"] == "address":
+			asked = append(asked, e)
+			if len(asked) == 2 {
+				return []any{object{"id": "address", "answer": "bear." + e["suggestion"].(string) + ".workers.dev"}}
+			}
+		case e["event"] == "checked":
+			checked = append(checked, fmt.Sprintf("%v %v %v %v", e["value"], e["ok"], e["unsure"] == true, e["error"]))
+		}
+		return clicks(e)
+	})
+	f.ended(events, "")
+	want := []string{
+		"bear.somebody.workers.dev false false That name is taken. Try another one",
+		"bear.unknown.workers.dev true true <nil>",
+		"bear.race.workers.dev true true <nil>",
+		"bear.free-name.workers.dev true false <nil>",
+	}
+	if !slices.Equal(checked, want) {
+		t.Errorf("checked: %q", checked)
+	}
+	if len(asked) != 2 {
+		t.Fatalf("asked %d times: %v", len(asked), asked)
+	}
+	first, _ := asked[0]["suggestion"].(string)
+	second, _ := asked[1]["suggestion"].(string)
+	if !suggested.MatchString(first) || !suggested.MatchString(second) || first == second {
+		t.Errorf("suggested %q and %q", first, second)
+	}
+	if asked[1]["taken"] != "race" || asked[1]["error"] != `The name "race" is taken. Here is another one` {
+		t.Errorf("after the name was taken: %v", asked[1])
+	}
+	f.onlyAt("bear." + second + ".workers.dev")
 }
 
 func TestProgramOtherCommands(t *testing.T) {

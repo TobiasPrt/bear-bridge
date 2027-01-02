@@ -57,6 +57,9 @@ func doctorPermissions() []string {
 // behind the front door, and works as before.
 var ErrMovedBack = errors.New("the new way to this Mac did not work, so your address works as before")
 
+// Help says where to ask when something goes wrong.
+const Help = "Need help? Write to bear-bridge@grzzly-enterprises.com or open github.com/TobiasPrt/bear-bridge/issues"
+
 // settingsVersion names what this version sets at Cloudflare beyond the
 // owner's choices.
 func (e *Env) settingsVersion() string {
@@ -148,6 +151,7 @@ func (e *Env) Setup(ctx context.Context) error {
 	} else if !works {
 		e.UI.Strong("Everything is installed, but the address does not answer as expected yet.")
 		e.UI.Text("Wait two minutes and run: bear-bridge doctor")
+		e.UI.Text(Help)
 	} else {
 		e.UI.Strong("Done. Your notes are at this address:")
 	}
@@ -249,7 +253,7 @@ func (e *Env) zeroTrust(ctx context.Context, cf *cloudflare.Client, account stri
 		}
 		e.warn("zero_trust", "Zero Trust is not switched on for this Cloudflare account. The free plan is enough.")
 		e.open("zero_trust", "https://one.dash.cloudflare.com/")
-		if err := e.pause(ctx, "zero_trust", "Choose a team name and the Free plan there. Cloudflare asks for a payment card, but charges nothing."); err != nil {
+		if err := e.pause(ctx, "zero_trust", "Click Get started there, choose the Free plan and add a way to pay, then click Continue to Zero Trust. Cloudflare charges nothing."); err != nil {
 			return "", err
 		}
 	}

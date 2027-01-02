@@ -175,7 +175,9 @@ func (j *installation) login(ctx context.Context) error {
 		}
 	}
 	// Only the look of the login page: without it, everything works.
-	_ = j.cf.EnsureLoginDesign(ctx, id.AccountID)
+	if err := j.cf.EnsureLoginDesign(ctx, id.AccountID); err != nil {
+		j.e.warn("login_design", "The login page keeps its plain look, which changes nothing else: %s", oneLine(err))
+	}
 	return nil
 }
 

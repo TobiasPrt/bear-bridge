@@ -30,6 +30,9 @@ struct CheckScreen: View {
             Rows(rows: rows, tight: full)
         } left: {
             Back { model.stop(); model.page = .welcome }
+            if open, !model.checking {
+                Help(model: model, problem: Problem(place: "Setup", step: "Is this Mac ready", error: rows.filter { $0.mark != .good }.map(\.title).joined(separator: ", ")), quiet: bad == 0)
+            }
         } right: {
             if open, !model.checking { Button("Check again") { model.checkMac() }.buttonStyle(Push()) }
             Next(busy: model.checking, ready: model.macReady) { model.stop(); model.page = .account }
@@ -66,29 +69,33 @@ struct SignUpScreen: View {
     var model: Model
 
     var body: some View {
-        Middle("Continue in your browser", back: { model.page = .account }) {
-            VStack(spacing: 22) {
-                Text("Create the account and confirm your email. Then log in here.").font(.system(size: 17)).foregroundStyle(Color(hex: 0x524C4A))
-                HStack(spacing: 12) {
-                    Button("Open again") { Opener.open(Self.address) }.buttonStyle(Push())
-                    Button { model.startSetup() } label: { CloudflareLabel(text: "Log in with Cloudflare") }.buttonStyle(Push())
-                }
-            }
+        Board(title: "Continue in your browser", trees: 92) {
+            Steps(steps: Step.signUp)
+        } left: {
+            Back { model.page = .account }
+            Help(model: model, problem: Problem(place: "Setup", step: "Create an account", error: ""), quiet: true)
+        } right: {
+            Button("Open again") { Opener.open(Self.address) }.buttonStyle(Push())
+            Button { model.startSetup() } label: { CloudflareLabel(text: "Log in with Cloudflare") }.buttonStyle(Push())
         }
     }
 }
 
+/// The sign-in happens in the browser, and the app notices by itself.
 struct BrowserScreen: View {
     var model: Model
     var open: () -> Void
     var back: () -> Void
 
     var body: some View {
-        Middle("Continue in your browser", back: back) {
-            VStack(spacing: 30) {
-                Spinner()
-                Button("Open again", action: open).buttonStyle(Push())
-            }
+        Board(title: "Continue in your browser", trees: 92) {
+            Steps(steps: Step.signIn)
+        } left: {
+            Back(action: back)
+            Help(model: model, problem: Problem(place: "Sign in", step: "Continue in your browser", error: ""), quiet: true)
+        } right: {
+            Spinner(size: 22)
+            Button("Open again", action: open).buttonStyle(Push())
         }
     }
 }
@@ -102,7 +109,7 @@ struct NotConnected: View {
                 Text(error.prefix(1).uppercased() + error.dropFirst() + ".").foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             }
         } left: {
-            ReportLink(model: model)
+            Help(model: model, problem: model.problem ?? Problem(place: "Sign in", step: "Not connected", error: ""))
         } right: {
             Button("Cancel") { model.leaveBrowser() }.buttonStyle(Push()).keyboardShortcut(.cancelAction)
             Next(title: "Try again") { model.signInAgain() }
@@ -147,20 +154,26 @@ struct Accounts: View {
     }
 }
 
+/// The same screen before and while the person turns on the login, so that
+/// the list stays in sight.
 struct LoginScreen: View {
     var model: Model
 
     var body: some View {
-        Board(title: "Turn on the login", lead: "So only you get in.", trees: 194) {
-            Rows(rows: [
-                Row(id: "team", mark: .number(1), title: "Pick a team name"),
-                Row(id: "plan", mark: .number(2), title: "Pick the Free plan"),
-                Row(id: "card", mark: .number(3), title: "Add a payment card", detail: "Nothing is charged"),
-            ])
+        Board(title: "Turn on the login", lead: "So only you get in.", trees: 92) {
+            Steps(steps: Step.turnOnLogin)
         } left: {
             Back { model.page = .signedIn }
+            if model.page == .loginWait {
+                Help(model: model, problem: Problem(place: "Setup", step: "Turn on the login", error: ""), quiet: true)
+            }
         } right: {
-            Next(title: "Open Cloudflare") { model.openLogin() }
+            if model.page == .loginWait {
+                Spinner(size: 22)
+                Button("Open again") { model.openLogin() }.buttonStyle(Push())
+            } else {
+                Next(title: "Open Cloudflare") { model.openLogin() }
+            }
         }
     }
 }
@@ -206,6 +219,13 @@ struct AddressScreen: View {
                                     Text(setup.subdomain + ".workers.dev")
                                 }
                             }
+                            if setup.subdomain.isEmpty {
+                                if setup.nameNote.isEmpty {
+                                    Text("Any name you like. It becomes part of your address.").font(.small).foregroundStyle(Color.soft)
+                                } else {
+                                    Text(setup.nameNote).font(.small).foregroundStyle(Color.amber)
+                                }
+                            }
                         } else {
                             Text(setup.host).font(.system(size: 15, design: .monospaced)).textSelection(.enabled)
                         }
@@ -236,6 +256,7 @@ struct AddressScreen: View {
             }
         } left: {
             Back { model.page = .loginOn }
+            if wrong { Help(model: model, problem: Problem(place: "Setup", step: "Pick your address", error: setup.hostSays ?? ""), quiet: true) }
         } right: {
             if empty {
                 Next(title: "Use the free address", busy: model.busy) { choose(own: false) }
@@ -262,7 +283,7 @@ struct AddressScreen: View {
             case nil where model.setup.looksAtHost:
                 Spinner(size: 14, line: 2)
                 Text("Checking…").foregroundStyle(Color.soft)
-            case "":
+            case "" where !model.setup.unchecked.contains(model.setup.host):
                 Text("✓ Available").foregroundStyle(Color.green1)
             case let text? where !text.isEmpty:
                 // What exactly uses it stands in brackets, for the Terminal.
@@ -338,7 +359,10 @@ struct ProgressScreen: View {
         Board(title: bad ? "One step failed" : model.setup.finished ? "Everything is set up" : "Setting things up", art: bad ? .broken : .building) {
             Rows(rows: rows, tight: bad)
         } left: {
-            if bad { ReportLink(model: model) }
+            if bad {
+                Back { model.backFromSetupFailure() }
+                Help(model: model, problem: model.problem ?? Problem(place: "Setup", step: rows.first { $0.mark == .bad }?.title ?? "", error: rows.first { $0.mark == .bad }?.detail ?? ""))
+            }
         } right: {
             if bad {
                 Next(title: "Try again") { model.trySetupAgain() }
@@ -361,6 +385,9 @@ struct DoneScreen: View {
             }
         } left: {
             Button("Later") { model.show(.status) }.buttonStyle(Push()).keyboardShortcut(.cancelAction)
+            if !model.setup.notes.isEmpty {
+                Help(model: model, problem: Problem(place: "Setup", step: "Ready, with a note", error: model.setup.notes.joined(separator: " ")))
+            }
         } right: {
             Next(title: AgentPicks.title(model.agent)) { AgentPicks.go(model, from: .done) }
         }
@@ -374,9 +401,10 @@ struct FailedScreen: View {
         Board(title: model.problemTitle, art: .broken) {
             Text(Self.says(model.problem?.error ?? "")).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         } left: {
-            ReportLink(model: model)
+            if let back = model.backFromProblem { Back(action: back) }
+            if let problem = model.problem { Help(model: model, problem: problem) }
         } right: {
-            Button("Close") { model.start() }.buttonStyle(Push()).keyboardShortcut(.cancelAction)
+            Button("Close") { model.start() }.buttonStyle(Push()).keyboardShortcut(model.backFromProblem == nil ? .cancelAction : nil)
             Next(title: "Try again") { model.tryAgain() }
         }
     }

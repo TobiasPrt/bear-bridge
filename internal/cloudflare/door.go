@@ -89,6 +89,20 @@ func (c *Client) Subdomain(ctx context.Context, account string) (string, error) 
 // ErrNameTaken means that another Cloudflare account has the name.
 var ErrNameTaken = errors.New("that name is taken")
 
+// What Cloudflare answers about a name below workers.dev.
+const (
+	codeNameTaken = 10031 // with status 403, which is no lack of a permission
+	codeNameFree  = 10032
+)
+
+// SubdomainFree asks whether a name below workers.dev can still be had. known
+// is false when Cloudflare does not say; creating the name then decides.
+func (c *Client) SubdomainFree(ctx context.Context, account, name string) (free, known bool) {
+	err := c.get(ctx, "/accounts/"+account+"/workers/subdomains/"+url.PathEscape(name), nil)
+	free = notFound(err) && code(err) == codeNameFree
+	return free, free || code(err) == codeNameTaken
+}
+
 // CreateSubdomain gives the account a name below workers.dev. It never changes
 // one that is there, because that would change the address of every Worker.
 func (c *Client) CreateSubdomain(ctx context.Context, account, name string) error {
@@ -100,6 +114,9 @@ func (c *Client) CreateSubdomain(ctx context.Context, account, name string) erro
 		return fmt.Errorf("the account has the name %q already", have)
 	}
 	err = c.change(ctx, "the name below workers.dev", http.MethodPut, "/accounts/"+account+"/workers/subdomain", object{"subdomain": name}, nil)
+	if code(err) == codeNameTaken {
+		return ErrNameTaken
+	}
 	var e *Error
 	if errors.As(err, &e) && !Forbidden(err) && e.Status < 500 && e.Status != http.StatusTooManyRequests {
 		return ErrNameTaken

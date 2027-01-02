@@ -37,11 +37,10 @@ struct Screen: View {
         case .account: AccountScreen(model: model)
         case .signUp: SignUpScreen(model: model)
         case .browser: BrowserScreen(model: model) { Opener.open(model.signInPage) } back: { model.leaveBrowser() }
-        case .loginWait: BrowserScreen(model: model) { Opener.open(model.setup.loginPage) } back: { model.page = .login }
         case .notConnected: NotConnected(model: model)
         case .signedIn: SignedIn(model: model)
         case .accounts: Accounts(model: model)
-        case .login: LoginScreen(model: model)
+        case .login, .loginWait: LoginScreen(model: model)
         case .loginOn: LoginOn(model: model)
         case .address: AddressScreen(model: model)
         case .takeAddress: TakeAddress(model: model)
@@ -185,7 +184,34 @@ struct Back: View {
     var body: some View { Button("Back", action: action).buttonStyle(Push()).keyboardShortcut(.cancelAction) }
 }
 
-struct ReportLink: View {
+/// The way to ask for help, wherever something went wrong or could.
+struct Help: View {
     var model: Model
-    var body: some View { Button("Report a problem") { model.report() }.buttonStyle(Link1()) }
+    var problem: Problem
+    var quiet = false // while nothing is known to be wrong
+    @State private var open = false
+
+    var body: some View {
+        Button(quiet ? "Need help?" : "Get help") { open.toggle() }.buttonStyle(Link1(quiet: quiet))
+            .popover(isPresented: $open, arrowEdge: .top) { HelpChoices(model: model, problem: problem) }
+    }
+}
+
+struct HelpChoices: View {
+    var model: Model
+    var problem: Problem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { model.email(problem) } label: { Text("Email us").frame(maxWidth: .infinity) }.buttonStyle(Push())
+            Button { model.report(problem) } label: { Text("Report on GitHub").frame(maxWidth: .infinity) }.buttonStyle(Push())
+            Text("The details are filled in. You send it.").font(.small).foregroundStyle(Color.soft)
+            HStack(spacing: 8) {
+                Text(Problem.email).font(.small).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                CopyButton(text: Problem.email, of: "the email address")
+            }
+        }
+        .padding(16).frame(width: 400)
+        .foregroundStyle(Color.ink)
+    }
 }

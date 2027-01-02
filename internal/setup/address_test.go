@@ -2,6 +2,8 @@ package setup
 
 import (
 	"errors"
+	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -65,11 +67,76 @@ func TestFreeAddressInANewAccount(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.api.Edit(func() { f.api.Sub, f.api.Zones, f.api.Slow = "", nil, 3 })
-	//      Bear sign in, no domain, free, name, word, free, other name, word, email, days
-	f.setup("", "2", "", "taken", "", "", "My Name", "new-name", "", "", "")
+	//      Bear sign in, no domain, free, taken name, wrong name, name, word, email, days
+	f.setup("", "2", "", "taken", "My Name", "new-name", "", "", "")
 	f.record("setup-new-account.txt")
-	f.shows("there is none in this account yet", "No domain at Cloudflare yet", `The name "taken" is taken. Try another one`, "Use small letters", "Done.", "https://bear.new-name.workers.dev/mcp")
+	f.shows("there is none in this account yet", "No domain at Cloudflare yet", "any name you like", "That name is taken. Try another one", "Use small letters", "Done.", "https://bear.new-name.workers.dev/mcp")
 	f.onlyAt("bear.new-name.workers.dev")
+}
+
+var suggested = regexp.MustCompile(`^[a-z]+-[a-z]+-[0-9]{4}$`)
+
+// Enter takes the suggested name. It is made up, and one that is not taken.
+func TestSuggestedName(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var seen []string
+	f.api.Edit(func() {
+		f.api.Sub, f.api.Zones = "", nil
+		f.api.TakenIf = func(name string) bool { // the first three are somebody's
+			if !slices.Contains(seen, name) {
+				seen = append(seen, name)
+			}
+			return slices.Index(seen, name) < 3
+		}
+	})
+	f.setup("", "", "", "", "", "")
+	var name string
+	var looked []string
+	f.api.Edit(func() { name, looked = f.api.Sub, slices.Clone(seen) })
+	if !suggested.MatchString(name) || len(looked) != 4 || name != looked[3] {
+		t.Errorf("took %q after looking at %v", name, looked)
+	}
+	f.onlyAt("bear." + name + ".workers.dev")
+}
+
+// Nobody can say whether the name is free, and then it is not. Cloudflare says
+// so with the status 403, which is not a missing permission.
+func TestNameTakenWhenMade(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.api.Edit(func() {
+		f.api.Sub, f.api.Zones = "", nil
+		f.api.Taken["race"] = true
+		f.api.Fail["GET /workers/subdomains/race"] = http.StatusInternalServerError
+	})
+	//      Bear sign in, free, name, word, free, suggested name, word, email, days
+	f.setup("", "", "race", "", "", "", "", "", "")
+	f.shows(`The name "race" is taken. Here is another one`, "Done.")
+	if strings.Contains(f.out.String(), "permission") {
+		t.Errorf("speaks of a permission:\n%s", f.out)
+	}
+	var name string
+	f.api.Edit(func() { name = f.api.Sub })
+	if !suggested.MatchString(name) {
+		t.Errorf("made %q", name)
+	}
+}
+
+// A 403 for the name without that code stays what it was.
+func TestNameNotAllowed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.api.Edit(func() {
+		f.api.Sub, f.api.Zones = "", nil
+		f.api.Fail["PUT /workers/subdomain"] = http.StatusForbidden
+	})
+	f.answer("", "", "my-name", "")
+	err := f.env.Setup(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "missing a permission") {
+		t.Fatalf("setup: %v\n%s", err, f.out)
+	}
+	f.closed()
 }
 
 func TestAddressChange(t *testing.T) {

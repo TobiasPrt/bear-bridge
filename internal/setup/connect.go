@@ -56,7 +56,7 @@ func (e *Env) signIn(ctx context.Context) (*cloudflare.Client, error) {
 	}
 	defer s.Stop()
 	e.UI.Gap()
-	e.UI.Text("Sign in on the page that opens, and click on Allow.")
+	e.UI.Text("Sign in on the page that opens, and click on Authorize.")
 	e.open("sign_in", page)
 
 	ctx, cancel := context.WithCancelCause(ctx)
