@@ -15,7 +15,7 @@ This is a spare-time project. There is no guaranteed response time. Only the new
 5. **Only reviewed tools and arguments pass.** What a Bear update adds stays off. Calls that would remove attachments are refused.
 6. **Hidden notes** are hidden by Bear itself, with `--exclude-tags`. The history is shown only for notes that are visible right now.
 7. **A note is saved before it changes.** Without a saved state there is no change. Changes run one at a time.
-8. **The Agent guide** is protected by its note id.
+8. **The Agent guide** is protected by its note id. Setup uses the oldest note with this title that agents can read, and creates one only when there is none. If agents could write in Bear before, read this note once.
 
 ## The access to your Cloudflare account
 
@@ -24,6 +24,7 @@ Setup needs a lot of rights in your account for a few minutes, so it holds them 
 - You sign in at Cloudflare's own page. bear-bridge never sees your password. The answer comes back to your Mac only (OAuth with PKCE).
 - The access stays in memory. It is given back when the command ends, also when you stop it or when it fails. bear-bridge does not ask for access that lasts longer.
 - bear-bridge changes only what it created. If something else has the name or the address, it asks you for another one.
+- One thing belongs to the whole account: the look of Cloudflare's login page. Setup changes it only while it is empty or already ours, and nothing else there. `bear-bridge remove` empties it again when no other application uses the login. The page shows our logo from GitHub, so GitHub can see the IP address of somebody who opens it.
 - To test the whole way, setup creates a login for itself. The bridge refuses this login, so it opens no note. It is deleted after the test, and it ends by itself after an hour.
 
 ## What is stored where

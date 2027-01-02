@@ -133,6 +133,70 @@ func (c *Client) TeamDomain(ctx context.Context, account string) (string, error)
 	return "https://" + strings.TrimPrefix(domain, "https://"), nil
 }
 
+// LoginLogo is the logo on the login page. It also tells our design of the page
+// from one that the owner made.
+const LoginLogo = "https://raw.githubusercontent.com/TobiasPrt/bear-bridge/main/docs/assets/login-logo.png"
+
+var loginDesign = object{
+	"logo_path": LoginLogo, "background_color": "#ffffff", "text_color": "#232020",
+	"header_text": "Your Bear notes", "footer_text": "Made by Tobias",
+}
+
+// EnsureLoginDesign gives the login page the look of bear-bridge. The page is
+// the same for the whole account, so a design of the owner stays.
+func (c *Client) EnsureLoginDesign(ctx context.Context, account string) error {
+	org, design, err := c.loginDesign(ctx, account)
+	if err != nil || holds(design, loginDesign) {
+		return err
+	}
+	if str(design, "logo_path") != LoginLogo {
+		for _, v := range design {
+			if v != nil && v != "" {
+				return nil
+			}
+		}
+	}
+	return c.setLoginDesign(ctx, account, org, loginDesign)
+}
+
+// RemoveLoginDesign takes our look away again, when no application is left that
+// shows the login page.
+func (c *Client) RemoveLoginDesign(ctx context.Context, account string) error {
+	org, design, err := c.loginDesign(ctx, account)
+	if err != nil || str(design, "logo_path") != LoginLogo {
+		return err
+	}
+	apps, err := c.list(ctx, "/accounts/"+account+"/access/apps", nil)
+	if err != nil || len(apps) > 0 {
+		return err
+	}
+	empty := object{}
+	for k := range loginDesign {
+		empty[k] = ""
+	}
+	return c.setLoginDesign(ctx, account, org, empty)
+}
+
+func (c *Client) loginDesign(ctx context.Context, account string) (org, design object, err error) {
+	err = c.get(ctx, "/accounts/"+account+"/access/organizations", &org)
+	design, _ = org["login_design"].(object)
+	return org, design, err
+}
+
+// setLoginDesign sends the other settings of the organization along as they are:
+// Cloudflare replaces all of them.
+// https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/
+func (c *Client) setLoginDesign(ctx context.Context, account string, org, design object) error {
+	body := object{}
+	for k, v := range org {
+		body[k] = v
+	}
+	delete(body, "created_at")
+	delete(body, "updated_at")
+	body["login_design"] = design
+	return c.change(ctx, "the look of the login page", http.MethodPut, "/accounts/"+account+"/access/organizations", body, nil)
+}
+
 // EnsureOneTimePIN returns the login method that mails a code.
 func (c *Client) EnsureOneTimePIN(ctx context.Context, account string) (string, error) {
 	path := "/accounts/" + account + "/access/identity_providers"

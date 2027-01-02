@@ -174,6 +174,8 @@ func (j *installation) login(ctx context.Context) error {
 			j.e.warn("bot", "The token %q could not be checked. If its bot is refused, run: bear-bridge token remove %s, then add it again.", t.Name, t.Name)
 		}
 	}
+	// Only the look of the login page: without it, everything works.
+	_ = j.cf.EnsureLoginDesign(ctx, id.AccountID)
 	return nil
 }
 

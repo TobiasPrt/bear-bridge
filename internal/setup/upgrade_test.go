@@ -189,6 +189,7 @@ func TestUpgrade(t *testing.T) {
 	f.checkMoved()
 	want := []string{
 		"POST /accounts/acc1/connectivity/directory/services",
+		"PUT /accounts/acc1/access/organizations",
 		"PUT /accounts/acc1/workers/scripts/bear-bridge-bear-example-com",
 		"POST /accounts/acc1/workers/scripts/bear-bridge-bear-example-com/subdomain",
 		"PUT /accounts/acc1/workers/scripts/bear-bridge-bear-example-com",

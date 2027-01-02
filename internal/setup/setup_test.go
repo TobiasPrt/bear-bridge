@@ -552,13 +552,150 @@ func TestSetupTwiceChangesNothing(t *testing.T) {
 		t.Errorf("%d notes, want %d", got, notes)
 	}
 
-	// Without the config file everything is found again, except the guide.
+	// Without the config file everything is found again, also the guide.
 	if err := f.env.Dir.Save(config.Config{BearCLI: f.bear.Path}); err != nil {
 		t.Fatal(err)
 	}
 	f.setup("", "2", "", "", "", "180") // it asks whether to take over the earlier one
 	if w := f.wrote(); len(w) != 0 {
 		t.Errorf("without the config file it changed: %v", w)
+	}
+	if got := f.config().GuideNoteID; got != config1.GuideNoteID || len(f.bear.Notes()) != notes {
+		t.Errorf("guide %q, %d notes; want %q and %d", got, len(f.bear.Notes()), config1.GuideNoteID, notes)
+	}
+}
+
+func TestGuideThatIsThereAlready(t *testing.T) {
+	t.Parallel()
+	const text = "# Agent guide\n\nThe owner's own text."
+	note := func(id, created, content string) beartest.Note {
+		return beartest.Note{ID: id, Created: created, Content: content}
+	}
+	old, newer := note("OLD", "2026-02-01T10:00:00Z", text), note("NEWER", "2026-03-01T10:00:00Z", text)
+	trash, archive, locked := note("TRASH", "2025-01-01T10:00:00Z", text), note("ARCHIVE", "2025-01-01T10:00:00Z", text), note("LOCKED", "2025-01-01T10:00:00Z", text)
+	trash.Location, archive.Location, locked.Locked = "trash", "archive", true
+	hidden := note("HIDDEN", "2025-01-01T10:00:00Z", text+" #private")
+	others := []beartest.Note{note("LONGER", "2025-01-01T10:00:00Z", "# Agent guide for work"), note("SMALL", "2025-01-01T10:00:00Z", "# agent guide")}
+	for name, tt := range map[string]struct {
+		notes []beartest.Note
+		want  string
+	}{
+		"one":                     {[]beartest.Note{old}, "OLD"},
+		"the oldest of several":   {[]beartest.Note{newer, old}, "OLD"},
+		"not what agents may not": {[]beartest.Note{trash, archive, locked, hidden, newer}, "NEWER"},
+		"none that fits":          {append([]beartest.Note{trash, archive, locked, hidden}, others...), "NEW-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.bear.Put(tt.notes...)
+			f.setup(onOwnDomain...)
+			if got := f.config().GuideNoteID; got != tt.want {
+				t.Errorf("the guide is %s, want %s", got, tt.want)
+			}
+			want := len(tt.notes)
+			if tt.want == "NEW-1" {
+				want++
+			}
+			if got := len(f.bear.Notes()); got != want {
+				t.Errorf("%d notes, want %d", got, want)
+			}
+			for _, n := range tt.notes {
+				if f.bear.Get(n.ID).Content != n.Content {
+					t.Errorf("%s changed", n.ID)
+				}
+			}
+		})
+	}
+}
+
+// A guide that is gone makes room for another note with its title.
+func TestGuideGone(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.setup(onOwnDomain...)
+	first := f.bear.Get(f.config().GuideNoteID)
+	first.Location = "trash"
+	f.bear.Put(first, beartest.Note{ID: "OTHER", Content: first.Content})
+	f.setup(keepAll...)
+	f.shows("Another note with its title is used")
+	if got := f.config().GuideNoteID; got != "OTHER" {
+		t.Errorf("the guide is %s", got)
+	}
+}
+
+func TestLoginDesign(t *testing.T) {
+	t.Parallel()
+	type object = map[string]any
+	blank := object{"logo_path": "", "background_color": "", "text_color": "", "header_text": "", "footer_text": ""}
+	old := object{"logo_path": cloudflare.LoginLogo, "background_color": "#000000", "text_color": "", "header_text": "Old", "footer_text": ""}
+	mine := object{"logo_path": "", "background_color": "", "text_color": "", "header_text": "Mine", "footer_text": ""}
+	for name, tt := range map[string]struct {
+		design any
+		ours   bool // after the setup
+		other  bool // another application is there
+		refuse bool
+	}{
+		"never set":           {design: nil, ours: true},
+		"empty":               {design: blank, ours: true},
+		"ours, older":         {design: old, ours: true},
+		"another application": {design: blank, ours: true, other: true},
+		"the owner's":         {design: mine},
+		"refused":             {design: blank, refuse: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			var rest string
+			state := func() (logo, design, others string) {
+				f.api.Edit(func() {
+					org := maps.Clone(f.api.Org)
+					d, _ := org["login_design"].(object)
+					logo, _ = d["logo_path"].(string)
+					design = mustJSON(org["login_design"])
+					delete(org, "login_design")
+					others = mustJSON(org)
+				})
+				return
+			}
+			f.api.Edit(func() {
+				f.api.Org["login_design"] = tt.design
+				f.api.Org["user_seat_expiration_inactive_time"] = "730h"
+				if tt.other {
+					f.api.Apps = append(f.api.Apps, object{"id": "other", "name": "other", "domain": "other.example.com"})
+				}
+				if tt.refuse {
+					f.api.Fail["PUT /access/organizations"] = http.StatusForbidden
+				}
+			})
+			_, before, rest := state()
+
+			f.setup(onOwnDomain...)
+			if strings.Contains(f.out.String(), "login page") {
+				t.Errorf("setup talks about it:\n%s", f.out)
+			}
+			logo, design, others := state()
+			if (logo == cloudflare.LoginLogo) != tt.ours || !tt.ours && design != before || others != rest {
+				t.Errorf("after the setup: %s %s", design, others)
+			}
+			if tt.ours && !strings.Contains(design, `"header_text": "Your Bear notes"`) && !strings.Contains(design, `"header_text":"Your Bear notes"`) {
+				t.Errorf("not ours: %s", design)
+			}
+			f.api.Writes()
+			f.setup(keepAll...)
+			if w := f.api.Writes(); slices.Contains(w, "PUT /accounts/"+cftest.AccountID+"/access/organizations") {
+				t.Errorf("a second run sets it again: %v", w)
+			}
+
+			f.answer("2", "")
+			if err := f.env.Remove(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			logo, after, others := state()
+			if stays := tt.ours && tt.other; (logo == cloudflare.LoginLogo) != stays || !tt.ours && after != before || others != rest {
+				t.Errorf("after the removal: %s %s", after, others)
+			}
+		})
 	}
 }
 

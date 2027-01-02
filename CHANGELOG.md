@@ -15,6 +15,7 @@ All notable changes to bear-bridge. The format follows [Keep a Changelog](https:
 - Before the setup, bear-bridge finds out by itself whether Bear's app lock is off, and says where to see in Bear whether Bear Pro is active and iCloud sync is on. In the Terminal, `bear-bridge check --bear-settings` looks for those two as well. macOS wants your permission for that.
 - `bear-bridge jobs` shows which version runs in the background, and `bear-bridge take-over` changes it to this one.
 - Setup and `doctor` warn you when your Mac goes to sleep by itself.
+- Cloudflare's login page gets the look of bear-bridge, unless you designed it yourself.
 
 ### Changed
 
@@ -26,6 +27,7 @@ All notable changes to bear-bridge. The format follows [Keep a Changelog](https:
 ### Fixed
 
 - While Bear's app lock is on, agents are told that Bear is not available. Before, they could be told that a note does not exist.
+- Setup uses a note "Agent guide" that is already in Bear. Before, it created a second one when it started without its settings.
 
 ## [0.2.1] - 2027-01-01
 

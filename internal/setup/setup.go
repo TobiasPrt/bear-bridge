@@ -321,8 +321,11 @@ func (e *Env) choices(ctx context.Context, cf *cloudflare.Client, c *config.Conf
 
 func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
-// ensureGuide creates the guide note, unless the one in the config is still
-// readable. It never takes over another note with the same title.
+// guideTitle is the title of the guide note, as in agent-guide.md.
+const guideTitle = "Agent guide"
+
+// ensureGuide makes sure that there is a guide note: the one in the config, or
+// else one with its title, such as from an earlier setup, or else a new one.
 func (e *Env) ensureGuide(ctx context.Context, c *config.Config) (made bool, err error) {
 	s, err := bridge.GuideClient(*c).Open(ctx)
 	if err != nil {
@@ -333,6 +336,19 @@ func (e *Env) ensureGuide(ctx context.Context, c *config.Config) (made bool, err
 		if n, err := s.Get(ctx, c.GuideNoteID, ""); err == nil && n.Location == "notes" {
 			return false, nil
 		}
+	}
+	found, err := findGuide(ctx, s)
+	if err != nil {
+		return false, fmt.Errorf("the guide note could not be looked for: %w", err)
+	}
+	if found != "" {
+		if c.GuideNoteID != "" {
+			e.warn("guide", "The old guide note is in the trash, hidden or gone. Another note with its title is used.")
+		}
+		c.GuideNoteID = found
+		return false, nil
+	}
+	if c.GuideNoteID != "" {
 		e.warn("guide", "The old guide note is in the trash, hidden or gone. A new one is created.")
 	}
 	var note struct{ ID string }
@@ -344,6 +360,28 @@ func (e *Env) ensureGuide(ctx context.Context, c *config.Config) (made bool, err
 	}
 	c.GuideNoteID = note.ID
 	return true, nil
+}
+
+// findGuide returns the oldest note with the title of the guide that agents can
+// read: not hidden, not locked, not in the trash or archive.
+func findGuide(ctx context.Context, s *bear.Session) (id string, err error) {
+	type note struct{ ID, Title, Location, Created string }
+	var all struct{ Metadata []note }
+	if err := s.Do(ctx, "list_notes", map[string]any{}, &all); err != nil {
+		return "", err
+	}
+	same := slices.DeleteFunc(all.Metadata, func(n note) bool { return n.Title != guideTitle || n.Location != "notes" })
+	slices.SortStableFunc(same, func(a, b note) int { return strings.Compare(a.Created, b.Created) })
+	for _, n := range same {
+		_, err := s.Get(ctx, n.ID, "")
+		if err == nil {
+			return n.ID, nil
+		}
+		if errors.Is(err, bear.ErrUnavailable) {
+			return "", err
+		}
+	}
+	return "", nil
 }
 
 // probeLocal asks the bridge without a login. It must refuse.

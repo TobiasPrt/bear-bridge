@@ -59,8 +59,9 @@ struct Push: ButtonStyle {
 
 /// A link in the text or in the lower bar.
 struct Link1: ButtonStyle {
+    var quiet = false // small and grey
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.text).underline().foregroundStyle(Color.red1).opacity(configuration.isPressed ? 0.6 : 1).contentShape(.rect)
+        configuration.label.font(quiet ? .small : .text).underline().foregroundStyle(quiet ? Color.soft : .red1).opacity(configuration.isPressed ? 0.6 : 1).contentShape(.rect)
     }
 }
 
@@ -98,7 +99,9 @@ enum Art: String {
     }
 
     @MainActor var view: some View {
-        Image(art: rawValue).resizable().frame(width: size.width, height: size.height).accessibilityHidden(true)
+        Image(art: rawValue).resizable().frame(width: size.width, height: size.height)
+            .overlay(alignment: .top) { landscape.frame(width: size.width + 2 * Landscape.reach.width, height: size.height + Landscape.reach.height) }
+            .accessibilityHidden(true)
     }
 }
 
@@ -107,6 +110,7 @@ struct Trees: View {
     var height: CGFloat = 292
     var body: some View {
         Image(art: "trees").resizable().frame(width: 880, height: 292)
+            .overlay(alignment: .top) { Landscape.trees.frame(width: 880 + 2 * Landscape.reach.width, height: 292) }
             .frame(height: height, alignment: .bottom).clipped().accessibilityHidden(true)
     }
 }
@@ -219,8 +223,9 @@ struct RowView: View {
 }
 
 extension View {
+    /// It is white inside, so a drawing never shines through.
     func framed() -> some View {
-        clipShape(.rect(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.edge))
+        background(.white).clipShape(.rect(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.edge))
     }
 
     func note(_ color: Color = Color(hex: 0xFDF3D7)) -> some View {

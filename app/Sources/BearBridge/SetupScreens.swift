@@ -10,7 +10,7 @@ struct Welcome: View {
             Text("First, a quick check of this Mac.").font(.system(size: 17)).foregroundStyle(Color(hex: 0x524C4A)).padding(.top, 6)
             Button("Start") { model.checkMac() }.buttonStyle(Push(kind: .main, big: true)).keyboardShortcut(.defaultAction).padding(.top, 22)
             Spacer()
-            Text("Not made by the makers of Bear.").font(.small).foregroundStyle(Color.soft).padding(.bottom, 20)
+            Button("Made by Tobias") { Opener.open("https://tobiaspoertner.com") }.buttonStyle(Link1(quiet: true)).accessibilityAddTraits(.isLink).padding(.bottom, 20)
         }
     }
 }
@@ -353,7 +353,7 @@ struct DoneScreen: View {
     @Bindable var model: Model
 
     var body: some View {
-        Board(title: "Ready", art: .waving) {
+        Board(title: "Ready", mayClose: true, art: .waving) {
             VStack(alignment: .leading, spacing: 18) {
                 CopyBox(text: model.address, small: true)
                 AgentPicks(model: model)
