@@ -35,6 +35,8 @@ The script puts `bear-bridge.app` and `Bear-Bridge.dmg` into `dist`, for Apple s
 
 This app is signed for your own Mac only. GitHub signs the one that others download, see "Releasing". Every script in `app` explains itself at the top.
 
+The window of the disk image is ready in `app/disk-image`, and `app/pack.sh` only copies it. To change the text, the bear or the arrow, edit `background.swift` and run `swift app/disk-image/background.swift`. To change the size of the window or the places of the icons, edit `layout.py` and run it as it says at the top. Commit the new `background.tiff` or `DS_Store`, and look at the window in light and dark mode.
+
 To update cloudflared, change its version and the two checksums at the top of `app/build.sh`. The script stops when cloudflared needs a newer macOS than the app.
 
 The app knows nothing about Bear or Cloudflare. It runs bear-bridge with `--json`, and shows what it says. If a screen needs more, add it there, with a test and a line in [docs/json.md](docs/json.md).
