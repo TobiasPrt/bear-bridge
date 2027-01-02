@@ -25,12 +25,14 @@ func (e *Env) Check(ctx context.Context) error {
 		return nil
 	}, "install Bear 3.0.8 or newer and open it once: "+appStore)
 	if installed {
-		r.check("bear_readable", "Bear's notes can be read", func() error {
+		read := e.waiting("bear_readable", "Bear's notes can be read", func() error {
 			if err := e.KeepBear(ctx, c); err != nil {
 				return err
 			}
 			return e.readBear(ctx, c)
-		}, "open Bear, switch its app lock off and update it")
+		})
+		r.result("bear_readable", "Bear's notes can be read", read, "open Bear, switch its app lock off and update it")
+		e.checkLock(ctx, read)
 		failed, _ := e.checkBearSettings(ctx, true)
 		r.problems += failed
 	}

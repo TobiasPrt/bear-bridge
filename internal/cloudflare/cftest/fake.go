@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TobiasPrt/bear-bridge/internal/cloudflare"
 )
 
 const (
@@ -65,6 +67,7 @@ type API struct {
 	Ask     bool              // show a page with two buttons
 	codes   map[string]string // code -> challenge
 	granted map[string]bool   // token -> still valid
+	Lacks   string            // a scope that sign-ins do not get
 	Revoked int
 
 	key *rsa.PrivateKey
@@ -204,6 +207,11 @@ func (a *API) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// An API token has the older permission "Workers Scripts", which allows it.
+	if scope := "workers-scripts.admin"; token != Token && a.needsWorkersAdmin(r) && (a.Lacks == scope || !slices.Contains(cloudflare.Scopes, scope)) {
+		reply(403, nil, 10023, "No access to the specified resource")
+		return
+	}
 	if r.Method != http.MethodGet {
 		a.writes = append(a.writes, call)
 	}
@@ -231,6 +239,17 @@ func (a *API) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(status, result, 0, "")
+}
+
+// needsWorkersAdmin says what an editor of Workers may not do: create or delete
+// one, or change the name below workers.dev.
+func (a *API) needsWorkersAdmin(r *http.Request) bool {
+	workers := "/accounts/" + AccountID + "/workers/"
+	if r.Method == http.MethodPut && r.URL.Path == workers+"subdomain" {
+		return true
+	}
+	name, ok := strings.CutPrefix(r.URL.Path, workers+"scripts/")
+	return ok && !strings.Contains(name, "/") && (r.Method == http.MethodDelete || r.Method == http.MethodPut && a.Scripts[name] == nil)
 }
 
 func (a *API) route(r *http.Request, body object) (int, any, string) {

@@ -1,4 +1,5 @@
 @testable import BearBridge
+import SwiftUI
 import XCTest
 
 final class ReportTests: XCTestCase {
@@ -123,11 +124,62 @@ final class ModelTests: XCTestCase {
 
     func testThePersonLooksAtBearsSettings() {
         let model = ready()
-        for id in ["bear_lock", "bear_pro", "icloud"] { model.checks[id] = event(id, "unknown", ["reason": "not_asked"]) }
+        for id in ["bear_pro", "icloud"] { model.checks[id] = event(id, "unknown", ["reason": "not_asked"]) }
         let rows = model.macRows.filter { $0.mark == .unknown }
-        XCTAssertEqual(rows.map(\.id), ["locked", "pro", "sync"])
-        XCTAssertTrue(rows.allSatisfy { $0.detail.hasPrefix("In Bear: ") && $0.button == "Open Bear" })
+        XCTAssertEqual(rows.map(\.title), ["Bear Pro must be active", "iCloud sync must be on"])
+        XCTAssertTrue(rows.allSatisfy { $0.detail.hasPrefix("In Bear, open ") && $0.button == "Open Bear" })
         XCTAssertTrue(model.macReady)
+    }
+
+    func testTheAppLock() {
+        let model = ready()
+        model.checks["bear_readable"] = event("bear_readable", "failed")
+        model.checks["bear_lock"] = event("bear_lock", "failed")
+        XCTAssertEqual(model.macRows[1].title, "Bear’s app lock is on")
+        // Bear does not say why, so the lock is one of the reasons.
+        model.checks["bear_lock"] = event("bear_lock", "unknown", ["reason": "not_asked"])
+        XCTAssertEqual(model.macRows[1].title, "Bear cannot be read")
+        XCTAssertTrue(model.macRows[1].detail.contains("app lock"))
+        XCTAssertEqual(model.macRows.filter { $0.mark == .bad }.count, 1)
+        XCTAssertFalse(model.macReady)
+    }
+
+    /// The check screen is as wide as its longest row needs.
+    func testEveryRowOfTheCheckFitsOnOneLine() {
+        func height(_ row: Row) -> CGFloat {
+            NSHostingView(rootView: RowView(row: row).font(.text).frame(width: CheckScreen.width)).fittingSize.height
+        }
+        let line = height(Row(id: "", mark: .bad, title: "Short", detail: "Short", button: "Short"))
+        XCTAssertGreaterThan(height(Row(id: "", mark: .bad, title: "Short", detail: String(repeating: "long ", count: 30), button: "Short")), line)
+        var seen: Set<String> = []
+        for checking in [false, true] {
+            for id in ["bear_installed", "bear_readable", "bear_lock", "bear_pro", "icloud", "awake"] {
+                for state in ["failed", "warning", "unknown", "running", "done"] {
+                    let model = ready()
+                    model.checking = checking
+                    model.checks[id] = event(id, state)
+                    for row in model.macRows where !row.detail.isEmpty {
+                        XCTAssertEqual(height(row), line, "\(row.detail) | \(row.button)")
+                        seen.insert(row.detail)
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(seen.count, 6, "\(seen)")
+    }
+
+    func testAnAddressIsLookedAt() {
+        var setup = SetupState()
+        XCTAssertFalse(setup.looksAtHost) // there is no name yet
+        setup.subdomain = "yourname"
+        XCTAssertTrue(setup.looksAtHost)
+        setup.verdict[setup.host] = "Already used"
+        XCTAssertFalse(setup.looksAtHost)
+        setup.own = true
+        setup.domain = "example.com"
+        XCTAssertTrue(setup.looksAtHost)
+        setup.verdict[setup.host] = ""
+        XCTAssertFalse(setup.looksAtHost)
     }
 
     func testWhatStopsTheSetup() {

@@ -32,8 +32,10 @@ const (
 // Scopes is what the sign-in asks for. Cloudflare refuses all of it when it
 // does not know one, so change this only together with the client there.
 // "offline_access" is missing on purpose: nothing is kept after the setup.
+// Workers need "admin": with "edit" nobody can create or delete one, or pick the
+// name below workers.dev.
 var Scopes = []string{
-	"workers-scripts.edit", "workers-routes.write", "argotunnel.write", "connectivity-directory.admin",
+	"workers-scripts.admin", "workers-routes.write", "argotunnel.write", "connectivity-directory.admin",
 	"access-acct.write", "access.write", "access-service-token.write",
 	"zone.read", "zone-transform-rules.write", "dns.write",
 	"account-settings.read", "memberships.read", "user-details.read",

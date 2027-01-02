@@ -398,4 +398,7 @@ extension SetupState {
     }
 
     var hostSays: String? { verdict[host] }
+
+    /// Nothing is known yet about the address on the screen.
+    var looksAtHost: Bool { !host.isEmpty && hostSays == nil }
 }

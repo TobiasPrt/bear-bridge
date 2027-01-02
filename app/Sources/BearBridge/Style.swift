@@ -20,30 +20,37 @@ extension Font {
     static let small = Font.system(size: 15)
 }
 
-/// The buttons: a red one for the next step, white ones for the rest.
+/// The buttons: a red one for the next step, white ones for the rest. One that is
+/// busy turns a spinner and keeps its colour. Disable it meanwhile.
 struct Push: ButtonStyle {
     enum Kind { case main, plain, danger }
     var kind = Kind.plain
     var big = false
+    var busy = false
     @Environment(\.isEnabled) private var enabled
     @State private var hover = false
 
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed
-        configuration.label
+        let dim = !enabled && !busy
+        HStack(spacing: 9) {
+            if busy { Spinner(size: 16, line: 2, color: kind == .main ? .white : .red1, ring: kind == .main ? .white.opacity(0.35) : Color(hex: 0xE3E0DE)) }
+            configuration.label
+        }
             .font(.system(size: big ? 17 : 16, weight: .medium))
             .lineLimit(1)
-            .foregroundStyle(!enabled ? Color(hex: 0x837D7A) : kind == .main ? .white : kind == .danger ? .red1 : .ink)
+            .foregroundStyle(dim ? Color(hex: 0x837D7A) : kind == .main ? .white : kind == .danger ? .red1 : .ink)
             .padding(.horizontal, 16)
             .frame(minWidth: big ? 180 : nil, minHeight: big ? 44 : 36)
-            .background(background(down: down), in: .rect(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(!enabled ? Color(hex: 0xE7E4E2) : kind == .plain ? Color(hex: 0xD2CECC) : .red1))
+            .background(background(down: down, dim: dim), in: .rect(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(dim ? Color(hex: 0xE7E4E2) : kind == .plain ? Color(hex: 0xD2CECC) : .red1))
             .contentShape(.rect)
             .onHover { hover = $0 }
     }
 
-    private func background(down: Bool) -> Color {
-        if !enabled { return Color(hex: 0xEEECEA) }
+    private func background(down: Bool, dim: Bool) -> Color {
+        if dim { return Color(hex: 0xEEECEA) }
+        if busy { return kind == .main ? .red1 : .white }
         if kind == .main { return down ? Color(hex: 0x8D1A1D) : hover ? Color(hex: 0xAD1F23) : .red1 }
         if kind == .danger { return down || hover ? Color(hex: 0xFBECEB) : .white }
         return down ? Color(hex: 0xECE9E7) : hover ? Color(hex: 0xF6F4F3) : .white
@@ -148,14 +155,17 @@ struct Dot: View {
 
 struct Spinner: View {
     var size: CGFloat = 36
+    var line: CGFloat = 3
+    var color = Color.red1
+    var ring = Color(hex: 0xEDEAE8)
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         TimelineView(.animation(minimumInterval: still ? 0.5 : 1 / 30)) { time in
             let turn = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
-            Circle().stroke(Color(hex: 0xEDEAE8), lineWidth: 3)
-                .overlay(Circle().trim(from: 0, to: 0.25).stroke(Color.red1, lineWidth: 3).rotationEffect(.degrees(turn * 360)))
-                .padding(1.5)
+            Circle().stroke(ring, lineWidth: line)
+                .overlay(Circle().trim(from: 0, to: 0.25).stroke(color, lineWidth: line).rotationEffect(.degrees(turn * 360)))
+                .padding(line / 2)
         }
         .frame(width: size, height: size)
         .accessibilityElement()

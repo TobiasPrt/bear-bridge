@@ -155,7 +155,10 @@ func (e *Env) doctorBear(ctx context.Context, r *report, c config.Config) {
 		}
 		return nil
 	}, "run: bear-bridge restart")
-	if !r.check("bear_readable", "Bear's notes can be read", func() error { return e.readBear(ctx, c) }, "open Bear, switch its app lock off, and update Bear and bear-bridge") {
+	read := e.waiting("bear_readable", "Bear's notes can be read", func() error { return e.readBear(ctx, c) })
+	r.result("bear_readable", "Bear's notes can be read", read, "open Bear, switch its app lock off, and update Bear and bear-bridge")
+	e.checkLock(ctx, read)
+	if read != nil {
 		return
 	}
 	failed, _ := e.checkBearSettings(ctx, false)

@@ -16,6 +16,8 @@ struct Welcome: View {
 }
 
 struct CheckScreen: View {
+    /// Just wide enough for the small text of every row on one line.
+    static let width: CGFloat = 540
     var model: Model
 
     var body: some View {
@@ -24,13 +26,13 @@ struct CheckScreen: View {
         let open = rows.contains { $0.mark == .bad || $0.mark == .unknown }
         // With a lot to say there is no room for the bear.
         let full = rows.filter { !$0.detail.isEmpty }.count > 3
-        Board(title: bad == 0 || model.checking ? "Is this Mac ready?" : Model.title(problems: bad), art: .reading) {
+        Board(title: bad == 0 || model.checking ? "Is this Mac ready?" : Model.title(problems: bad), art: .reading, width: Self.width) {
             Rows(rows: rows, tight: full)
         } left: {
             Back { model.stop(); model.page = .welcome }
         } right: {
             if open, !model.checking { Button("Check again") { model.checkMac() }.buttonStyle(Push()) }
-            Next(ready: model.macReady) { model.stop(); model.page = .account }
+            Next(busy: model.checking, ready: model.macReady) { model.stop(); model.page = .account }
         }
     }
 }
@@ -207,7 +209,7 @@ struct AddressScreen: View {
                         } else {
                             Text(setup.host).font(.system(size: 15, design: .monospaced)).textSelection(.enabled)
                         }
-                        verdict(quiet: !setup.subdomain.isEmpty && !setup.wordIsTaken)
+                        verdict
                     }
                 }
                 Pick(title: "My own domain", on: setup.own) { choose(own: true) } inside: {
@@ -227,7 +229,7 @@ struct AddressScreen: View {
                                 }
                                 .labelsHidden().controlSize(.large).frame(maxWidth: 340)
                             }
-                            verdict(quiet: false)
+                            verdict
                         }
                     }
                 }
@@ -238,7 +240,7 @@ struct AddressScreen: View {
             if empty {
                 Next(title: "Use the free address", busy: model.busy) { choose(own: false) }
             } else {
-                Next(busy: model.busy, ready: setup.hostSays == "", action: next)
+                Next(busy: model.busy || setup.looksAtHost, ready: setup.hostSays == "", action: next)
             }
         }
         .onChange(of: setup.host) { model.lookAtAddress() }
@@ -253,18 +255,23 @@ struct AddressScreen: View {
         model.lookAtAddress()
     }
 
-    @ViewBuilder private func verdict(quiet: Bool) -> some View {
-        switch model.setup.hostSays {
-        case nil where !model.setup.host.isEmpty && !quiet:
-            Text("Checking…").font(.small).foregroundStyle(Color.soft)
-        case "" where !quiet:
-            Text("✓ Available").font(.small).foregroundStyle(Color.green1)
-        case let text? where !text.isEmpty:
-            // What exactly uses it stands in brackets, for the Terminal.
-            Text(FailedScreen.says(text.components(separatedBy: " (It is").first ?? text)).font(.small).foregroundStyle(Color(hex: 0x97281E)).fixedSize(horizontal: false, vertical: true)
-        default:
-            EmptyView()
+    /// The line below the address. It always has its place, so nothing jumps.
+    private var verdict: some View {
+        HStack(spacing: 8) {
+            switch model.setup.hostSays {
+            case nil where model.setup.looksAtHost:
+                Spinner(size: 14, line: 2)
+                Text("Checking…").foregroundStyle(Color.soft)
+            case "":
+                Text("✓ Available").foregroundStyle(Color.green1)
+            case let text? where !text.isEmpty:
+                // What exactly uses it stands in brackets, for the Terminal.
+                Text(FailedScreen.says(text.components(separatedBy: " (It is").first ?? text)).foregroundStyle(Color(hex: 0x97281E)).fixedSize(horizontal: false, vertical: true)
+            default:
+                EmptyView()
+            }
         }
+        .font(.small).frame(minHeight: 20, alignment: .leading)
     }
 }
 
@@ -336,7 +343,7 @@ struct ProgressScreen: View {
             if bad {
                 Next(title: "Try again") { model.trySetupAgain() }
             } else {
-                Next(ready: model.setup.finished) { model.stop(); model.page = .done }
+                Next(busy: !model.setup.finished) { model.stop(); model.page = .done }
             }
         }
     }

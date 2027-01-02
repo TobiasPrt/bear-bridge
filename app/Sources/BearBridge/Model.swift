@@ -186,13 +186,13 @@ final class Model {
     }
 
     /// The five things, in the order of the screen. macOS protects Bear's
-    /// settings, so the person looks at three of them.
+    /// settings, so the person looks at the last two.
     var macRows: [Row] {
         let installed = row("installed", "bear_installed", good: "Bear is installed", bad: "Bear is missing", unknown: "Is Bear installed?", button: "Open App Store", action: Opener.appStore)
-        var locked = row("locked", "bear_lock", good: "Bear is not locked", bad: "Bear is locked", unknown: "Is Bear locked?", button: "Open Bear settings", action: Opener.bear)
+        var locked = row("locked", "bear_lock", good: "Bear’s app lock is off", bad: "Bear’s app lock is on", unknown: "Bear’s app lock must be off", button: "Open Bear settings", action: Opener.bear)
         if state("bear_lock") != "failed", state("bear_readable") == "failed" {
             locked = row("locked", "bear_readable", good: "", bad: "Bear cannot be read", unknown: "", button: "Open Bear", action: Opener.bear)
-            locked.detail = "Open Bear, then update it if it is older than 3.0.8."
+            locked.detail = "Switch its app lock off in Settings, or update Bear."
         } else if state("bear_lock") == "done", state("bear_readable") != "done" {
             locked.mark = checking ? .run : .wait
         }
@@ -200,8 +200,8 @@ final class Model {
         if awake.mark == .bad { awake.detail = "Switch on “Prevent automatic sleeping”." }
         return [
             installed, locked, awake,
-            row("pro", "bear_pro", good: "Bear Pro is active", bad: "No Bear Pro", unknown: "Is Bear Pro active?", button: "Get Bear Pro", action: Opener.bear),
-            row("sync", "icloud", good: "iCloud sync is on", bad: "iCloud sync is off", unknown: "Is iCloud sync on?", button: "Open Bear settings", action: Opener.bear),
+            row("pro", "bear_pro", good: "Bear Pro is active", bad: "No Bear Pro", unknown: "Bear Pro must be active", button: "Get Bear Pro", action: Opener.bear),
+            row("sync", "icloud", good: "iCloud sync is on", bad: "iCloud sync is off", unknown: "iCloud sync must be on", button: "Open Bear settings", action: Opener.bear),
         ]
     }
 
@@ -209,9 +209,9 @@ final class Model {
 
     private func row(_ id: String, _ check: String, good: String, bad: String, unknown: String, button: String, action: @escaping @MainActor () -> Void) -> Row {
         let hints = [
-            "bear_lock": "In Bear: Settings, General, “Lock at launch and when inactive”.",
-            "bear_pro": "In Bear: the menu Bear, “Purchase Bear Pro”.",
-            "icloud": "In Bear: Settings, Sync.",
+            "bear_lock": "Switch it off in Bear: Settings, General.",
+            "bear_pro": "In Bear, open the menu Bear, then Bear Pro.",
+            "icloud": "In Bear, open Settings, then Sync.",
         ]
         switch state(check) {
         case "done":

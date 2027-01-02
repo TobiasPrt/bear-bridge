@@ -12,7 +12,7 @@ All notable changes to bear-bridge. The format follows [Keep a Changelog](https:
 - Setup tests the whole way at the end, from the internet to your Mac.
 - `bear-bridge check` tells you whether your Mac is ready, `bear-bridge token list` shows your bots, and `bear-bridge remove` takes everything away from your Mac and from Cloudflare. The saved versions of notes stay unless you choose otherwise.
 - Programs can run the commands with `--json`.
-- Before the setup, bear-bridge says where to see in Bear whether the app lock is off, Bear Pro is active and iCloud sync is on. In the Terminal, `bear-bridge check --bear-settings` looks for you. macOS wants your permission for that.
+- Before the setup, bear-bridge finds out by itself whether Bear's app lock is off, and says where to see in Bear whether Bear Pro is active and iCloud sync is on. In the Terminal, `bear-bridge check --bear-settings` looks for those two as well. macOS wants your permission for that.
 - `bear-bridge jobs` shows which version runs in the background, and `bear-bridge take-over` changes it to this one.
 - Setup and `doctor` warn you when your Mac goes to sleep by itself.
 
@@ -22,6 +22,10 @@ All notable changes to bear-bridge. The format follows [Keep a Changelog](https:
 - git is no longer needed. Every saved version of a note is a file of its own. The history of older versions is copied once. The old one stays untouched next to it. Only for this copy git has to be there.
 - The private line needs a network that allows outgoing UDP traffic to port 7844.
 - An API token needs more permissions than before. The README lists them.
+
+### Fixed
+
+- While Bear's app lock is on, agents are told that Bear is not available. Before, they could be told that a note does not exist.
 
 ## [0.2.1] - 2027-01-01
 

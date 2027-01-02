@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TobiasPrt/bear-bridge/internal/bear"
 	"github.com/TobiasPrt/bear-bridge/internal/bridge"
 	"github.com/TobiasPrt/bear-bridge/internal/cloudflare"
 	"github.com/TobiasPrt/bear-bridge/internal/config"
@@ -184,6 +185,19 @@ func (e *Env) checkMac(ctx context.Context, c config.Config, again bool) (cloudf
 	if err := e.KeepBear(ctx, c); err != nil {
 		return "", err
 	}
+	for {
+		err := e.waiting("bear_readable", "Read from Bear", func() error { return e.readBear(ctx, c) })
+		if err == nil {
+			break
+		}
+		e.warn("bear_readable", "Bear does not let its notes be read: %s", err)
+		e.checkLock(ctx, err)
+		if err := e.pause(ctx, "bear_readable", "Open Bear, switch its app lock off and update it."); err != nil {
+			return "", err
+		}
+	}
+	e.done("bear_readable", "Bear is running and can be read")
+	e.checkLock(ctx, nil)
 	// What Bear's settings say is not documented, so it stops nobody.
 	failed, unknown := e.checkBearSettings(ctx, !again)
 	if failed > 0 || unknown > 0 && !again {
@@ -194,17 +208,6 @@ func (e *Env) checkMac(ctx context.Context, c config.Config, again bool) (cloudf
 			e.checkBearSettings(ctx, false)
 		}
 	}
-	for {
-		err := e.waiting("bear_readable", "Read from Bear", func() error { return e.readBear(ctx, c) })
-		if err == nil {
-			break
-		}
-		e.warn("bear_readable", "Bear does not let its notes be read: %s", err)
-		if err := e.pause(ctx, "bear_readable", "Open Bear, switch its app lock off and update it."); err != nil {
-			return "", err
-		}
-	}
-	e.done("bear_readable", "Bear is running and can be read")
 	e.checkAwake(ctx)
 	if cloudflared, err = e.Look("cloudflared"); err != nil {
 		return "", errors.New("cloudflared is not installed, run: brew install cloudflared")
@@ -216,7 +219,12 @@ func (e *Env) checkMac(ctx context.Context, c config.Config, again bool) (cloudf
 const appStore = "https://apps.apple.com/app/bear-markdown-notes/id1091189122"
 
 // readBear asks for a number of notes only, never for their text.
-func (e *Env) readBear(ctx context.Context, c config.Config) error {
+func (e *Env) readBear(ctx context.Context, c config.Config) (err error) {
+	defer func() {
+		if errors.Is(err, bear.ErrAppLock) {
+			err = bear.ErrAppLock // that says it all
+		}
+	}()
 	s, err := e.bear(c).Open(ctx)
 	if err != nil {
 		return err

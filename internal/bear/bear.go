@@ -2,6 +2,7 @@
 package bear
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,11 +19,28 @@ import (
 // callTimeout ends a bearcli that hangs.
 const callTimeout = 30 * time.Second
 
-// ErrUnavailable means that bearcli did not start or stopped answering.
+// ErrUnavailable means that bearcli did not start, stopped answering or refuses
+// everything because of the app lock.
 var ErrUnavailable = errors.New("Bear is not available on the Mac")
 
 // ErrLocked means that the note is locked, or that Bear did not say.
 var ErrLocked = errors.New("the note is locked")
+
+// ErrAppLock means that Bear's app lock is switched on. bearcli then refuses
+// everything, even while Bear is unlocked.
+var ErrAppLock = errors.New("Bear's app lock is on")
+
+const codeAppLock = "app_lock_enabled"
+
+// unavailable explains why bearcli did not answer. Only the app lock is told
+// from the rest, by its code or its sentence. Everything else stays as it is.
+func unavailable(err error, stderr string) error {
+	said := err.Error() + "\n" + stderr
+	if strings.Contains(said, codeAppLock) || strings.Contains(said, "app lock is enabled") {
+		return fmt.Errorf("%w: %w", ErrUnavailable, ErrAppLock)
+	}
+	return fmt.Errorf("%w: %v", ErrUnavailable, err)
+}
 
 // Scope is the tag filter that bearcli enforces on every read and write.
 type Scope struct{ Exclude, Only []string }
@@ -52,15 +71,38 @@ func (c Client) Open(ctx context.Context) (*Session, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "bear-bridge", Version: "1"}, nil)
+	cmd := exec.Command(c.Path, c.args()...)
+	var stderr tail
+	cmd.Stderr = &stderr
 	s, err := client.Connect(ctx, &mcp.CommandTransport{
-		Command:           exec.Command(c.Path, c.args()...),
+		Command:           cmd,
 		TerminateDuration: time.Second,
 		MaxLineLength:     -1, // lists with note text can be large
 	}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-06-18"})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, unavailable(err, stderr.String())
 	}
 	return &Session{s}, nil
+}
+
+// A tail keeps the end of what bearcli says while it runs.
+type tail struct {
+	mu   sync.Mutex
+	text []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.text = append(t.text, p...)
+	t.text = bytes.Clone(t.text[max(0, len(t.text)-4096):])
+	return len(p), nil
+}
+
+func (t *tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.text)
 }
 
 // Close ends bearcli.
@@ -73,20 +115,24 @@ func (s *Session) Tools(ctx context.Context) ([]*mcp.Tool, error) {
 	var tools []*mcp.Tool
 	for t, err := range s.s.Tools(ctx, nil) {
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+			return nil, unavailable(err, "")
 		}
 		tools = append(tools, t)
 	}
 	return tools, nil
 }
 
-// Call runs one tool. A refusal by Bear is a result, not an error.
+// Call runs one tool. A refusal by Bear is a result, not an error, except for
+// the app lock: that says nothing about the call or its note.
 func (s *Session) Call(ctx context.Context, tool string, args map[string]any) (*mcp.CallToolResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	res, err := s.s.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	if res.IsError && ErrorCode(res) == codeAppLock {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, ErrAppLock)
 	}
 	return res, nil
 }

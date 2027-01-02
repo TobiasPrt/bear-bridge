@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -763,6 +765,84 @@ func TestBearUnavailable(t *testing.T) {
 	}
 	refused(t, s, "get_note", map[string]any{"id": "N1"}, "not available")
 	refused(t, s, "trash_note", map[string]any{"id": "N1"}, "not available")
+}
+
+// While Bear's app lock is on, every tool answers as if Bear was not there. It
+// must not sound like a note that does not exist or is locked.
+func TestAppLockIsLikeNoBear(t *testing.T) {
+	t.Parallel()
+	about := func(more map[string]any) []map[string]any {
+		var all []map[string]any
+		for _, who := range []map[string]any{{"id": "N1"}, {"title": "One"}, {"id": lockedID}, {"id": noID}} {
+			maps.Copy(who, more)
+			all = append(all, who)
+		}
+		return all
+	}
+	tools := map[string][]map[string]any{
+		"get_note": append(about(nil), about(map[string]any{"includeContent": true})...), "read_note_content": about(nil),
+		"read_note_outline": about(nil), "search_in_note": about(map[string]any{"string": "x"}), "list_attachments": about(nil),
+		"list_tags": append(about(nil), map[string]any{}), "list_pins": append(about(nil), map[string]any{}),
+		"list_notes":   {{}, {"includeContent": true}, {"limit": 0}},
+		"search_notes": {{"query": "One"}, {"query": "One", "includeContent": true}},
+		"note_history": about(nil), "restore_version": {{"id": "N1", "version": "abcdef123456"}},
+		"create_note":    {{"title": "New"}, {"title": "New", "ifNotExists": true}, {"title": "One", "ifNotExists": true}, {"title": "Vault", "ifNotExists": true}},
+		"append_to_note": about(map[string]any{"content": "x"}), "overwrite_note": about(map[string]any{"content": "x", "baseHash": "x"}),
+		"edit_note": about(map[string]any{"edits": []any{}}), "add_tags": about(map[string]any{"tags": []string{"x"}}),
+		"remove_tags": about(map[string]any{"tags": []string{"x"}}), "add_pins": about(map[string]any{"targets": []string{"global"}}),
+		"remove_pins": about(map[string]any{"targets": []string{"global"}}), "trash_note": about(nil), "archive_note": about(nil), "restore_note": about(nil),
+	}
+	gone := newFixture(t)
+	s := gone.connect(nil)
+	if err := os.Remove(gone.bear.Path); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := whole(t, s, "get_note", map[string]any{"id": "N1"})
+	if !strings.Contains(want, "Bear is not available on the Mac right now") {
+		t.Fatalf("without Bear: %s", want)
+	}
+
+	for _, how := range []beartest.AppLock{beartest.LockedAtStart, beartest.LockedAnswers} {
+		t.Run(string(how), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.bear.Put(beartest.Note{ID: "N1", Content: "# One"}, lockedNote())
+			s := f.connect(nil)
+			list, err := s.ListTools(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := f.bear.Notes()
+			f.bear.LockApp(how)
+			for _, tool := range list.Tools {
+				if len(tools[tool.Name]) == 0 {
+					t.Errorf("%s is not tested", tool.Name)
+				}
+				for _, args := range tools[tool.Name] {
+					logged := len(f.log.String())
+					if got, _ := whole(t, s, tool.Name, args); got != want {
+						t.Errorf("%s %v: %s", tool.Name, args, got)
+					}
+					if log := f.log.String()[logged:]; !strings.Contains(log, `result="failed: Bear unavailable"`) {
+						t.Errorf("%s %v: log: %s", tool.Name, args, log)
+					}
+				}
+			}
+			if !reflect.DeepEqual(f.bear.Notes(), before) {
+				t.Error("the notes changed")
+			}
+			// The guide that was read before is better than none.
+			f.bridge.ForgetGuide()
+			if got := f.connect(nil).InitializeResult().Instructions; !strings.Contains(got, "Search first.") {
+				t.Errorf("guide: %q", got)
+			}
+
+			f.bear.LockApp(beartest.Unlocked)
+			must(t, s, "get_note", map[string]any{"id": "N1"})
+			refused(t, s, "get_note", map[string]any{"id": lockedID}, "note_not_found")
+			refused(t, s, "create_note", map[string]any{"title": "Vault", "ifNotExists": true}, "locked note already has this title")
+		})
+	}
 }
 
 // serve runs the bridge as the background job does. stop ends it and says how

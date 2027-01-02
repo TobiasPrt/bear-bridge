@@ -125,8 +125,7 @@ struct BotScreen: View {
         } left: {
             Back { model.stop(); model.busy = false; if model.pageBefore == .tab(.bots) { model.show(.bots) } else { model.page = model.pageBefore } }
         } right: {
-            if model.busy { Spinner(size: 22) }
-            Button(action: add) { CloudflareLabel(text: "Log in with Cloudflare") }.buttonStyle(Push()).disabled(model.busy || model.botName.isEmpty).keyboardShortcut(.defaultAction)
+            Button(action: add) { CloudflareLabel(text: "Log in with Cloudflare") }.buttonStyle(Push(busy: model.busy)).disabled(model.busy || model.botName.isEmpty).keyboardShortcut(.defaultAction)
         }
     }
 
@@ -179,8 +178,7 @@ struct StatusScreen: View {
             if problem != nil {
                 Button("Report a problem") { model.problem = problem; model.report() }.buttonStyle(Link1())
             }
-            Button("Check again") { model.checkStatus() }.buttonStyle(Push()).disabled(model.statusRuns)
-            if model.statusRuns { Spinner(size: 22) }
+            Button("Check again") { model.checkStatus() }.buttonStyle(Push(busy: model.statusRuns)).disabled(model.statusRuns)
         } right: {
             Button("Connect an agent") { model.show(.connect) }.buttonStyle(Push())
         }

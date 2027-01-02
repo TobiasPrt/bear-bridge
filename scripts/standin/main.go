@@ -115,6 +115,7 @@ func run() error {
 	if err := mac.change(url.Values{"bear": {"fine"}, "lock": {"off"}, "pro": {"on"}, "sync": {"on"}, "sleep": {"off"}}); err != nil {
 		return err
 	}
+	bear.LockApp(beartest.Unlocked) // it may be on since the last time
 	if len(bear.Notes()) == 0 {
 		bear.Put(beartest.Note{ID: "NOTE-1", Content: "# Packing list\n\n- Tent\n- Torch\n"}, beartest.Note{ID: "NOTE-2", Content: "# Diary\n\n#private"})
 	}
@@ -182,6 +183,9 @@ func run() error {
 					if q.Has("slow") {
 						api.Slow, _ = strconv.Atoi(q.Get("slow"))
 					}
+					if q.Has("permission") {
+						api.Lacks = map[bool]string{true: "workers-scripts.admin"}[q.Get("permission") == "off"]
+					}
 					if q.Has("login") {
 						api.ZeroTrust = q.Get("login") == "on"
 					}
@@ -204,6 +208,9 @@ func run() error {
 						}
 					}
 				})
+				if q.Has("lock") {
+					bear.LockApp(map[bool]beartest.AppLock{true: beartest.LockedAtStart}[q.Get("lock") == "on"])
+				}
 				if err := mac.change(q); err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 				}
