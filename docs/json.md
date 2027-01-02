@@ -2,7 +2,7 @@
 
 Add `--json` to a command, such as `bear-bridge setup --json`. It does the same steps as in the terminal, but talks in JSON: one object per line, in UTF-8. The command writes events to its standard output and reads answers from its standard input.
 
-`bear_lock`, `bear_pro` and `icloud` are in Bear's own settings, which macOS protects. Only with `bear-bridge check --bear-settings --json`, and the same for `setup` and `doctor`, they are read. Explain to the person first what macOS will ask. Without the option, macOS asks nothing.
+`bear_lock`, `bear_pro` and `icloud` are in Bear's own settings, which macOS protects. Only with `bear-bridge check --bear-settings --json`, and the same for `setup` and `doctor`, they are read. Explain to the person first what macOS will ask. Without the option, macOS asks nothing. The Mac app never uses it.
 
 It works with `check`, `setup`, `doctor`, `doctor --cloudflare`, `token add`, `token remove <name>`, `token list`, `restart`, `remove`, `jobs`, `take-over` and `keep-bear`. The Mac app uses nothing else.
 

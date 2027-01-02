@@ -58,7 +58,7 @@ extension Model {
             self.stop()
             if automatic { self.show(.status) } else { self.page = .account }
         }
-        run(looks + ["setup"], onEvent: setupEvent, onEnd: setupEnd)
+        run(["setup"], onEvent: setupEvent, onEnd: setupEnd)
     }
 
     private func setupEvent(_ event: Event) {
@@ -378,7 +378,7 @@ extension Model {
         problem = nil
         for id in ["local", "line_test", "public", "way"] { setup.checks[id] = Event(["state": "running"]) }
         status = [:]
-        run(looks + ["doctor"]) { event in
+        run(["doctor"]) { event in
             if event.kind == "check" { self.status[event.id] = event }
         } onEnd: { outcome in
             self.statusChecked = Date()

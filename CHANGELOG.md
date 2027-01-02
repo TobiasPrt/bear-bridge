@@ -12,7 +12,7 @@ All notable changes to bear-bridge. The format follows [Keep a Changelog](https:
 - Setup tests the whole way at the end, from the internet to your Mac.
 - `bear-bridge check` tells you whether your Mac is ready, `bear-bridge token list` shows your bots, and `bear-bridge remove` takes everything away from your Mac and from Cloudflare. The saved versions of notes stay unless you choose otherwise.
 - Programs can run the commands with `--json`.
-- If you allow it, bear-bridge finds out by itself whether Bear's app lock is off, Bear Pro is active and iCloud sync is on. macOS asks for your permission. Without it, bear-bridge says where to look.
+- Before the setup, bear-bridge says where to see in Bear whether the app lock is off, Bear Pro is active and iCloud sync is on. In the Terminal, `bear-bridge check --bear-settings` looks for you. macOS wants your permission for that.
 - `bear-bridge jobs` shows which version runs in the background, and `bear-bridge take-over` changes it to this one.
 - Setup and `doctor` warn you when your Mac goes to sleep by itself.
 

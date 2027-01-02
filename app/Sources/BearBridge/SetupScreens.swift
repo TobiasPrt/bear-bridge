@@ -23,33 +23,9 @@ struct CheckScreen: View {
         let bad = rows.filter { $0.mark == .bad }.count
         let open = rows.contains { $0.mark == .bad || $0.mark == .unknown }
         // With a lot to say there is no room for the bear.
-        let full = rows.filter { !$0.detail.isEmpty }.count > (model.refused || model.mayLook ? 1 : 3)
+        let full = rows.filter { !$0.detail.isEmpty }.count > 3
         Board(title: bad == 0 || model.checking ? "Is this Mac ready?" : Model.title(problems: bad), art: .reading) {
-            VStack(alignment: .leading, spacing: 14) {
-                Rows(rows: rows, tight: full)
-                if model.mayLook {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(Model.macAsks
-                            ? "The app can check these three for you. Your Mac then asks if it may access data from other apps. The app reads only these three settings."
-                            : "The app can check these three for you. Your Mac blocks that first, and you allow it in System Settings. This opens all of Bear’s data to the app. It reads only these three settings.")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Look for me") {
-                            model.looksIntoBear = true
-                            model.checkMac()
-                        }
-                        .buttonStyle(Link1())
-                    }
-                    .note()
-                } else if model.mayAsk {
-                    Text("If your Mac asks, click Allow. The app looks only whether Bear Pro, sync and the app lock are on.").note()
-                } else if model.refused {
-                    HStack(spacing: 14) {
-                        Text(Model.macAsks ? "Your Mac does not let the app look. Please look yourself, or allow it." : "Blocked by your Mac. Please look yourself. Or open Files & Folders, Bear Bridge, and switch on both lines for Bear.").fixedSize(horizontal: false, vertical: true)
-                        Button("Open settings", action: Opener.privacy).buttonStyle(Link1())
-                    }
-                    .note()
-                }
-            }
+            Rows(rows: rows, tight: full)
         } left: {
             Back { model.stop(); model.page = .welcome }
         } right: {

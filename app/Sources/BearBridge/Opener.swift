@@ -22,7 +22,6 @@ enum Opener {
     static func terminal() { openApp("com.apple.Terminal") }
     static func appStore() { open("https://apps.apple.com/app/bear-markdown-notes/id1091189122") }
     static func energy() { open("x-apple.systempreferences:com.apple.Battery-Settings.extension") }
-    static func privacy() { open("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders") }
 
     private static func standIn(_ arguments: [String]) -> Bool {
         guard let mac else { return false }
